@@ -26,17 +26,19 @@ module.exports = {
     {
       name: 'lin-app',
       script: 'server.ts',
-      interpreter: './node_modules/.bin/tsx',
+      interpreter: 'node',
+      node_args: ['--import', 'tsx/esm'],
       env: {
         NODE_ENV: 'production',
-        PORT: 3000,
+        PORT: 3003,
+        SITE_URL: 'https://lensainsignia.com',
       },
       // Restart if process exits
       autorestart: true,
       // Watch for file changes (disabled in production)
       watch: false,
-      // Max memory before auto-restart
-      max_memory_restart: '512M',
+      // Max memory before auto-restart (increased to 1G to avoid tight OOM cycles)
+      max_memory_restart: '1G',
       // Log configuration
       error_file: './logs/lin-app-error.log',
       out_file: './logs/lin-app-out.log',
@@ -58,6 +60,20 @@ module.exports = {
       watch: false,
       error_file: './logs/tunnel-error.log',
       out_file: './logs/tunnel-out.log',
+      merge_logs: true,
+      log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+      restart_delay: 5000,
+      max_restarts: 10,
+    },
+    {
+      name: 'lin-backup',
+      script: 'scripts/backup-db.ts',
+      interpreter: 'node',
+      node_args: ['--import', 'tsx/esm'],
+      autorestart: true,
+      watch: false,
+      error_file: './logs/backup-error.log',
+      out_file: './logs/backup-out.log',
       merge_logs: true,
       log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
       restart_delay: 5000,

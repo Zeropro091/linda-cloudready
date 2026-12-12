@@ -17,7 +17,7 @@ echo Starting Supabase containers...
 start "Supabase" cmd /c "supabase start"
 
 :: Wait for Supabase API to become reachable
-set "API_URL=http://127.0.0.1:54321"
+set "API_URL=http://127.0.0.1:54901"
 echo Waiting for Supabase API at %API_URL% ...
 :wait_loop
 powershell -Command "try { (Invoke-WebRequest -Uri '%API_URL%/auth/v1/health' -UseBasicParsing -TimeoutSec 2).StatusCode } catch { exit 1 }" >nul

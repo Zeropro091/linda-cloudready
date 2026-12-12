@@ -22,10 +22,12 @@ const StockFinderPage = React.lazy(() => import('./pages/StockFinderPage'));
 
 import CategoryPage from './pages/CategoryPage';
 import NotFoundPage from './pages/NotFoundPage';
+import { Breadcrumb } from './components/Breadcrumb';
 import { supabase } from './lib/supabase';
 import { getOrigin, getCurrentUrl } from './lib/ssrUtils';
 import { AuthProvider, useAuth } from './components/AuthProvider';
 import MarkdownRenderer from './components/MarkdownRenderer';
+import { Sponsor } from './types/database.types';
 
 // --- Global Context for Articles ---
 export const ArticleContext = React.createContext<{ articles: any[], loading: boolean, refetch: () => Promise<void> }>({
@@ -84,6 +86,72 @@ const useBookmarks = () => {
 /** Returns the article URL path, preferring slug over id for SEO */
 const articleUrl = (a: any) => `/article/${a.slug || a.id}`;
 
+/** Extracts the first paragraph of an article for SEO description */
+const getFirstParagraph = (article: any): string => {
+  if (!article) return '';
+  
+  let paragraph = '';
+  if (article.contentStr) {
+    const blocks = article.contentStr.split(/\r?\n/);
+    for (const block of blocks) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('#')) continue;
+      if (trimmed.startsWith('>')) continue;
+      if (trimmed.startsWith('-') || trimmed.startsWith('*') || /^\d+\./.test(trimmed)) continue;
+      if (trimmed.startsWith('![')) continue;
+      if (trimmed.startsWith('<')) continue;
+      
+      const cleaned = trimmed
+        .replace(/!\[.*?\]\(.*?\)/g, '')
+        .replace(/\[(.*?)\]\(.*?\)/g, '$1')
+        .replace(/[*_`~]/g, '')
+        .trim();
+        
+      if (cleaned.length > 20) {
+        paragraph = cleaned;
+        break;
+      }
+    }
+  }
+  
+  if (!paragraph) {
+    const arr = article.contentArr || article.content;
+    if (Array.isArray(arr)) {
+      for (const p of arr) {
+        if (typeof p === 'string' && p.trim()) {
+          const cleaned = p.trim();
+          if (cleaned.length > 20) {
+            paragraph = cleaned;
+            break;
+          }
+        }
+      }
+    }
+  }
+  
+  if (!paragraph && article.excerpt) {
+    paragraph = article.excerpt.trim();
+  }
+  
+  if (paragraph.length > 250) {
+    return paragraph.slice(0, 247).trim() + '...';
+  }
+  
+  return paragraph;
+};
+
+/** Resolves the article image used for social sharing (og:image).
+ *  With a cover photo, the server serves it cropped to 1200×630 (/og/:id.jpg) so WhatsApp,
+ *  Facebook and Telegram show the large preview card. Without one, the generated text card is used. */
+const getAbsoluteImageUrl = (imgUrl: string | undefined | null, articleId: string) => {
+  if (!imgUrl) {
+    return `${getOrigin()}/og/${articleId}.png`;
+  }
+  // ?v= busts the edge/CDN cache whenever the share-image pipeline changes — bump it when it does.
+  return `${getOrigin()}/og/${articleId}.jpg?v=3`;
+};
+
 // --- Mock Data ---
 const CATEGORIES = ['World', 'Politics', 'Business', 'Tech', 'Science', 'Health', 'Sports', 'Arts', 'Opinion'];
 
@@ -134,13 +202,13 @@ const ARTICLES: any[] = [
 
 // In-memory cache + in-flight promise dedup for AdSlot sponsor queries.
 // Multiple AdSlot instances on the same page share one fetch request.
-let sponsorsCache: { data: any[]; expiry: number } | null = null;
+let sponsorsCache: { data: Sponsor[]; expiry: number } | null = null;
 const CACHE_TTL = 30000; // 30 seconds
-let inFlightPromise: Promise<any[]> | null = null;
+let inFlightPromise: Promise<Sponsor[]> | null = null;
 // Unique counter per AdSlot instance so each slot picks a different sponsor to display.
 let nextSlotId = 0;
 
-const fetchActiveSponsors = async (): Promise<any[]> => {
+const fetchActiveSponsors = async (): Promise<Sponsor[]> => {
   // Return cached data if still fresh
   if (sponsorsCache && Date.now() < sponsorsCache.expiry) {
     return sponsorsCache.data;
@@ -156,7 +224,7 @@ const fetchActiveSponsors = async (): Promise<any[]> => {
         .select('*')
         .eq('is_active', true);
       if (error) throw error;
-      const fetched = data || [];
+      const fetched = (data || []) as Sponsor[];
       sponsorsCache = { data: fetched, expiry: Date.now() + CACHE_TTL };
       console.log('[AdSlot] Fetched & cached ' + fetched.length + ' sponsors');
       return fetched;
@@ -176,7 +244,7 @@ const fetchActiveSponsors = async (): Promise<any[]> => {
 };
 
 const AdSlot = ({ width, height, format = "auto", className = "" }: { width?: string, height?: string, format?: string, className?: string }) => {
-  const [sponsors, setSponsors] = useState<any[]>([]);
+  const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [shouldShow, setShouldShow] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -195,33 +263,60 @@ const AdSlot = ({ width, height, format = "auto", className = "" }: { width?: st
     return null; // unknown — show any
   })();
 
+  // Set clean default sizes based on format if width/height props are missing
+  const { displayWidth, displayHeight } = useMemo(() => {
+    if (width && height) {
+      return { displayWidth: width, displayHeight: height };
+    }
+    const formatStyles: Record<string, { w: string; h: string }> = {
+      horizontal: { w: '100%', h: '90px' },
+      anchor: { w: '320px', h: '50px' },
+      native: { w: '250px', h: '200px' },
+      vertical: { w: '300px', h: '250px' },
+      fluid: { w: '100%', h: '150px' },
+    };
+    const resolved = slotFormat ? formatStyles[slotFormat] : { w: '100%', h: '250px' };
+    return {
+      displayWidth: width || resolved.w,
+      displayHeight: height || resolved.h,
+    };
+  }, [width, height, slotFormat]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const fetched = await fetchActiveSponsors();
       if (cancelled) return;
-      // Filter by ad_format if this slot has a known format
-      let filtered = fetched;
+      
+      // 1. Filter by ad_format if this slot has a known format
+      let eligible = fetched;
       if (slotFormat) {
-        const matching = fetched.filter((s: any) => s.ad_format === slotFormat);
-        if (matching.length > 0) filtered = matching;
+        const matching = fetched.filter((s: Sponsor) => s.ad_format === slotFormat);
+        if (matching.length > 0) eligible = matching;
         // else fall back to all sponsors
       }
-      setSponsors(filtered);
-      // Distribute starting positions so slots don't all show the same sponsor
-      if (filtered.length > 0) {
-        const startIndex = slotIdRef.current % filtered.length;
+      
+      // 2. Apply frequency gate per sponsor on mount (to avoid layout shifting on rotation)
+      const activeForThisSlot = eligible.filter((s: Sponsor) => {
+        const freq = s.frequency ?? 1;
+        return Math.random() < (1 / freq);
+      });
+      
+      setSponsors(activeForThisSlot);
+      
+      // 3. Set start index and visibility
+      if (activeForThisSlot.length > 0) {
+        const startIndex = slotIdRef.current % activeForThisSlot.length;
         setCurrentIndex(startIndex);
-        // Use this specific sponsor's frequency for the visibility gate
-        const sponsor = filtered[startIndex];
-        setShouldShow(Math.random() < (1 / (sponsor.frequency ?? 1)));
+        setShouldShow(true);
       } else {
         setShouldShow(false);
       }
+      
       if (!cancelled) setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [slotFormat]);
 
   // Rotation timer: cycle through sponsors every `duration_seconds`
   useEffect(() => {
@@ -230,9 +325,6 @@ const AdSlot = ({ width, height, format = "auto", className = "" }: { width?: st
     cycleRef.current = setTimeout(() => {
       const nextIndex = (currentIndex + 1) % sponsors.length;
       setCurrentIndex(nextIndex);
-      // Re-evaluate frequency gate for the next sponsor in the rotation
-      const nextSponsor = sponsors[nextIndex];
-      setShouldShow(Math.random() < (1 / (nextSponsor.frequency ?? 1)));
     }, duration);
     return () => {
       if (cycleRef.current) clearTimeout(cycleRef.current);
@@ -242,11 +334,11 @@ const AdSlot = ({ width, height, format = "auto", className = "" }: { width?: st
   const currentSponsor = sponsors.length > 0 ? sponsors[currentIndex % sponsors.length] : null;
 
   // Show placeholder while loading, if no sponsors, or if frequency gate says no
-  if (loading || sponsors.length === 0 || !shouldShow) {
+  if (loading || sponsors.length === 0 || !shouldShow || !currentSponsor) {
     return (
       <div 
         className={`ad-placeholder ${className}`} 
-        style={{ width: width || '100%', height: height || '250px' }}
+        style={{ width: displayWidth, height: displayHeight }}
         aria-label="Advertisement"
       >
         <span className="mb-1 font-semibold">Advertisement</span>
@@ -261,7 +353,7 @@ const AdSlot = ({ width, height, format = "auto", className = "" }: { width?: st
   const container = (
     <div
       className={`relative overflow-hidden bg-white ${className}`}
-      style={{ width: width || '100%', height: height || '250px' }}
+      style={{ width: displayWidth, height: displayHeight }}
       aria-label={`Advertisement: ${currentSponsor.name}`}
     >
       {currentSponsor.image_url ? (
@@ -305,46 +397,72 @@ const AdSlot = ({ width, height, format = "auto", className = "" }: { width?: st
   return container;
 };
 
+
+// Site-wide fallback OG image (shown when an article has no cover image)
+const DEFAULT_OG_IMAGE = 'https://lensainsignia.com/og-default.png';
+
 // SEO Component
-const SEO = ({ title, description, url, imageUrl, type = 'website', author, datePublished, schemaMarkup }: { title: string, description: string, url?: string, imageUrl?: string, type?: string, author?: string, datePublished?: string, schemaMarkup?: object }) => {
+const SEO = ({ title, description, url, imageUrl, type = 'website', author, datePublished, dateModified, section, schemaMarkup, noindex }: { title: string, description: string, url?: string, imageUrl?: string, type?: string, author?: string, datePublished?: string, dateModified?: string, section?: string, schemaMarkup?: object | object[], noindex?: boolean }) => {
   const siteTitle = 'Lensa Insignia';
   const fullTitle = title === siteTitle ? title : `${title} | ${siteTitle}`;
   const { pathname } = useLocation();
 
-  // Strip query strings from canonical URL to avoid duplicate content signals
-  // Prefer explicitly passed url, otherwise build from current pathname
   const canonicalUrl = url
     ? (() => { try { const u = new URL(url); return u.origin + u.pathname; } catch { return url; } })()
     : getCurrentUrl(pathname);
-  
+
+  const ogImage = imageUrl || DEFAULT_OG_IMAGE;
+  // 404 / removed-content pages must not be indexed — otherwise Google keeps the
+  // URL in its index (it ranks for the old title) even though the page is gone.
+  const robotsContent = noindex
+    ? 'noindex, follow'
+    : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+
   return (
     <Helmet>
       <title>{fullTitle}</title>
       <meta name="description" content={description} />
-      <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+      <meta name="robots" content={robotsContent} />
       <link rel="canonical" href={canonicalUrl} />
-      
+
       {/* Open Graph */}
       <meta property="og:site_name" content="Lensa Insignia" />
+      <meta property="fb:app_id" content="966242223397117" />
+      <meta property="og:image:type" content="image/jpeg" />
+      <meta property="og:image:width" content="1200" />
+      <meta property="og:image:height" content="630" />
       <meta property="og:title" content={fullTitle} />
       <meta property="og:description" content={description} />
       <meta property="og:type" content={type} />
       <meta property="og:url" content={canonicalUrl} />
-      {imageUrl && <meta property="og:image" content={imageUrl} />}
-      
+      <meta property="og:image" content={ogImage} />
+      <meta property="og:image:secure_url" content={ogImage} />
+      <meta property="og:image:alt" content={fullTitle} />
+
       {type === 'article' && author && <meta property="article:author" content={author} />}
       {type === 'article' && datePublished && <meta property="article:published_time" content={datePublished} />}
+      {type === 'article' && dateModified && <meta property="article:modified_time" content={dateModified} />}
+      {type === 'article' && section && <meta property="article:section" content={section} />}
 
       {/* Twitter Card */}
       <meta name="twitter:card" content="summary_large_image" />
+      <meta name="twitter:site" content="@lensainsignia" />
       <meta name="twitter:title" content={fullTitle} />
       <meta name="twitter:description" content={description} />
-      {imageUrl && <meta name="twitter:image" content={imageUrl} />}
+      <meta name="twitter:image" content={ogImage} />
 
       {schemaMarkup && (
-        <script type="application/ld+json">
-          {JSON.stringify(schemaMarkup)}
-        </script>
+        Array.isArray(schemaMarkup) ? (
+          schemaMarkup.map((s, idx) => (
+            <script key={idx} type="application/ld+json">
+              {JSON.stringify(s)}
+            </script>
+          ))
+        ) : (
+          <script type="application/ld+json">
+            {JSON.stringify(schemaMarkup)}
+          </script>
+        )
       )}
     </Helmet>
   );
@@ -447,7 +565,7 @@ const Header = () => {
                 <Link to="/profile" className="text-accent font-bold hover:underline">
                     My Profile
                   </Link>
-                <button 
+                <button type="button" 
                   onClick={logout} 
                   className="hover:text-ink transition-colors font-bold lowercase flex items-center gap-1"
                 >
@@ -460,7 +578,7 @@ const Header = () => {
                 <Link to="/register" className="hover:text-ink transition-colors font-bold bg-ink text-paper px-3 py-1 text-xs uppercase tracking-wider hover:bg-ink-light">Register</Link>
               </div>
             )}
-            <button
+            <button type="button"
               onClick={toggleDarkMode}
               className="p-1.5 rounded-full hover:bg-gray-100 transition-colors"
               aria-label="Toggle dark mode"
@@ -472,7 +590,7 @@ const Header = () => {
                 <Bookmark size={14} />
               </Link>
             )}
-            <Link to="/newsletters" className="hover:text-ink transition-colors">Newsletters</Link>
+            <Link to="/pricelist" className="hover:text-ink transition-colors">Pricelist Publikasi</Link>
           </div>
         </div>
         
@@ -480,14 +598,14 @@ const Header = () => {
         
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex items-center justify-between relative">
           <div className="flex items-center space-x-6">
-            <button 
+            <button type="button" 
               onClick={() => { setIsMenuOpen(!isMenuOpen); setIsSearchOpen(false); }}
               className="p-2 -ml-2 hover:bg-gray-100 rounded-full transition-colors" 
               aria-label="Menu"
             >
               {isMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
-            <button 
+            <button type="button" 
               onClick={() => { setIsSearchOpen(!isSearchOpen); setIsMenuOpen(false); }}
               className="p-2 hover:bg-gray-100 rounded-full transition-colors hidden sm:block" 
               aria-label="Search"
@@ -557,7 +675,7 @@ const Header = () => {
           >
             <div className="p-4 border-b border-border flex justify-between items-center">
               <span className="font-serif font-bold text-xl">Menu</span>
-              <button onClick={() => setIsMenuOpen(false)}><X className="w-6 h-6" /></button>
+              <button type="button" onClick={() => setIsMenuOpen(false)}><X className="w-6 h-6" /></button>
             </div>
             <div className="p-4 border-b border-border">
               <form onSubmit={handleSearch} className="flex items-center bg-gray-100 p-2 rounded-sm">
@@ -599,7 +717,7 @@ const Footer = () => {
           <div className="col-span-1 md:col-span-1">
             <h2 className="text-2xl font-bold mb-4">Lensa Insignia</h2>
             <p className="text-sm text-gray-400 mb-4">
-              Delivering accurate, unbiased, and comprehensive news to our readers worldwide since 1924.
+              Lensa Insignia adalah media berita daring yang menyajikan informasi aktual dan edukatif mengenai berbagai isu sosial, pendidikan, pemerintahan, dan kemasyarakatan. Media ini berupaya menghadirkan berita yang informatif, akurat, dan mudah diakses oleh masyarakat.
             </p>
           </div>
           
@@ -614,22 +732,22 @@ const Footer = () => {
           </div>
           
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider mb-4 text-gray-300">About Us</h3>
+            <h3 className="text-sm font-bold uppercase tracking-wider mb-4 text-gray-300">Tentang Kami</h3>
             <ul className="space-y-2 text-sm text-gray-400">
-              <li><Link to="/about" className="hover:text-white transition-colors">Our Story</Link></li>
-              <li><Link to="/careers" className="hover:text-white transition-colors">Careers</Link></li>
-              <li><Link to="/ethics" className="hover:text-white transition-colors">Journalistic Ethics</Link></li>
-              <li><Link to="/contact" className="hover:text-white transition-colors">Contact Us</Link></li>
+              <li><Link to="/about" className="hover:text-white transition-colors">Sejarah Redaksi</Link></li>
+              <li><Link to="/redaksi" className="hover:text-white transition-colors">Struktur Redaksi</Link></li>
+              <li><Link to="/ethics" className="hover:text-white transition-colors">Kode Etik Jurnalis</Link></li>
+              <li><Link to="/contact" className="hover:text-white transition-colors">Hubungi Kami</Link></li>
             </ul>
           </div>
           
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider mb-4 text-gray-300">Legal</h3>
+            <h3 className="text-sm font-bold uppercase tracking-wider mb-4 text-gray-300">Kebijakan Redaksi</h3>
             <ul className="space-y-2 text-sm text-gray-400">
-              <li><Link to="/terms" className="hover:text-white transition-colors">Terms of Service</Link></li>
-              <li><Link to="/privacy" className="hover:text-white transition-colors">Privacy Policy</Link></li>
-              <li><Link to="/cookies" className="hover:text-white transition-colors">Cookie Policy</Link></li>
-              <li><Link to="/accessibility" className="hover:text-white transition-colors">Accessibility</Link></li>
+              <li><Link to="/terms" className="hover:text-white transition-colors">Ketentuan Redaksi</Link></li>
+              <li><Link to="/privacy" className="hover:text-white transition-colors">Kebijakan Privasi</Link></li>
+              <li><Link to="/cookies" className="hover:text-white transition-colors">Ketentuan Pengguna</Link></li>
+              <li><Link to="/accessibility" className="hover:text-white transition-colors">Aksesibilitas</Link></li>
             </ul>
           </div>
         </div>
@@ -743,13 +861,54 @@ const HomePage = () => {
   const { user } = useAuth();
   const { toggleBookmark, isBookmarked } = useBookmarks();
 
+  // Server-side search results. The initialArticles payload only carries the newest
+  // few articles, so filtering `articles` locally could never find older ones.
+  // When there is a query we ask /api/search and fall back to local filtering if
+  // the request fails, so the page still works if the endpoint is unavailable.
+  const [searchResults, setSearchResults] = useState<any[] | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+
+  useEffect(() => {
+    const q = (query || '').trim();
+    if (!q) {
+      setSearchResults(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchLoading(true);
+
+    fetch(`/api/search?q=${encodeURIComponent(q)}&limit=60`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((data) => {
+        if (cancelled) return;
+        setSearchResults(Array.isArray(data.articles) ? data.articles : []);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn('[search] Falling back to client-side filtering:', err.message);
+        setSearchResults(null); // null → use local filter below
+      })
+      .finally(() => {
+        if (!cancelled) setSearchLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [query]);
+
   const filteredArticles = useMemo(() => {
+    // Search results from the API take precedence when a query is active.
+    if (query && searchResults !== null) {
+      return searchResults;
+    }
+
     let result = articles;
-    
+
     if (category) {
       result = result.filter(a => a.category === category);
     }
-    
+
     if (query) {
       const q = query.toLowerCase().trim();
       const keywords = q.split(/\s+/).filter(Boolean);
@@ -781,22 +940,24 @@ const HomePage = () => {
     }
     
     return result;
-  }, [articles, category, query]);
+  }, [articles, category, query, searchResults]);
 
   // If filtering, we just show a grid of results. Otherwise, show the complex layout.
   const isFiltering = category || query;
 
-  let seoTitle = 'Lensa Insignia';
-  if (query) seoTitle = `Search Results for "${query}"`;
-  else if (category) seoTitle = `${category} News`;
+  let seoTitle = 'Berita Terkini Indonesia dan Dunia';
+  if (query) seoTitle = `Hasil Pencarian "${query}"`;
+  else if (category) seoTitle = `Berita ${category} Terbaru`;
 
-  let seoDescription = 'Delivering accurate, unbiased, and comprehensive news to our readers worldwide since 1924.';
-  if (category) seoDescription = `Read the latest and breaking news from our ${category} section.`;
+  let seoDescription = 'Lensa Insignia menyajikan berita terkini Indonesia dan dunia: politik, ekonomi, teknologi, sains, kesehatan, olahraga, dan seni. Akurat, berimbang, terverifikasi.';
+  if (category) seoDescription = `Berita ${category} terbaru dari Lensa Insignia — liputan akurat dan berimbang dari dalam dan luar negeri.`;
 
   const organizationSchema = {
     "@context": "https://schema.org",
     "@type": "NewsMediaOrganization",
+    "@id": `${getOrigin()}/#organization`,
     "name": "Lensa Insignia",
+    "alternateName": "Lensa Insignia Media Group",
     "url": getOrigin(),
     "logo": {
       "@type": "ImageObject",
@@ -804,21 +965,48 @@ const HomePage = () => {
       "width": 64,
       "height": 64
     },
+    "image": `${getOrigin()}/og-default.png`,
     "description": seoDescription,
-    "foundingDate": "1924",
-    "sameAs": []
+    "inLanguage": "id",
+    "publishingPrinciples": `${getOrigin()}/ethics`,
+    "masthead": `${getOrigin()}/redaksi`,
+    "contactPoint": {
+      "@type": "ContactPoint",
+      "contactType": "editorial",
+      "url": `${getOrigin()}/contact`
+    }
+  };
+
+  const websiteSchema = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "@id": `${getOrigin()}/#website`,
+    "name": "Lensa Insignia",
+    "url": getOrigin(),
+    "inLanguage": "id",
+    "publisher": { "@id": `${getOrigin()}/#organization` },
+    "potentialAction": {
+      "@type": "SearchAction",
+      "target": {
+        "@type": "EntryPoint",
+        "urlTemplate": `${getOrigin()}/?q={search_term_string}`
+      },
+      "query-input": "required name=search_term_string"
+    }
   };
 
   return (
     <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
-      <SEO title={seoTitle} description={seoDescription} schemaMarkup={!isFiltering ? organizationSchema : undefined} />
+      <SEO title={seoTitle} description={seoDescription} schemaMarkup={!isFiltering ? [organizationSchema, websiteSchema] : undefined} />
       
       {isFiltering && (
         <div className="mb-8">
           <h2 className="text-3xl font-serif font-bold mb-2">
             {query ? `Search Results for "${query}"` : `${category} News`}
           </h2>
-          <p className="text-ink-light">Found {filteredArticles.length} articles</p>
+          <p className="text-ink-light">
+            {searchLoading && query ? 'Searching…' : `Found ${filteredArticles.length} articles`}
+          </p>
           <div className="editorial-divider-thick mt-4"></div>
         </div>
       )}
@@ -826,7 +1014,12 @@ const HomePage = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-8 xl:col-span-9 flex flex-col gap-8">
           
-          {filteredArticles.length === 0 ? (
+          {searchLoading && query && filteredArticles.length === 0 ? (
+            <div className="py-12 text-center">
+              <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-black mx-auto"></div>
+              <p className="text-ink-light mt-4">Searching articles…</p>
+            </div>
+          ) : filteredArticles.length === 0 ? (
             <div className="py-12 text-center">
               <h3 className="text-2xl font-serif font-bold mb-2">No articles found</h3>
               <p className="text-ink-light">Try adjusting your search or category filter.</p>
@@ -862,7 +1055,7 @@ const HomePage = () => {
                     <div className="mt-auto flex items-center justify-between text-xs font-semibold text-gray-500 uppercase tracking-wider pt-2 border-t border-border">
                       <span>{article.time}</span>
                       {user && (
-                        <button
+                        <button type="button"
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleBookmark(article.id); }}
                           className={`p-1 rounded transition-colors ${isBookmarked(article.id) ? 'text-accent' : 'text-gray-400 hover:text-gray-600'}`}
                           aria-label="Bookmark"
@@ -1027,6 +1220,24 @@ const ArticlePage = () => {
   const { user } = useAuth();
   const { toggleBookmark, isBookmarked } = useBookmarks();
   
+  const [colorMode, setColorMode] = useState<'light' | 'dark'>('light');
+
+  useEffect(() => {
+    const checkTheme = () => {
+      const isDarkTheme = document.documentElement.classList.contains('dark');
+      setColorMode(isDarkTheme ? 'dark' : 'light');
+    };
+    checkTheme();
+
+    const observer = new MutationObserver(checkTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+
+    return () => observer.disconnect();
+  }, []);
+  
   const article = articles.find(a => a.slug === id || a.id === id);
 
   const relatedArticles = useMemo(() => {
@@ -1049,6 +1260,7 @@ const ArticlePage = () => {
   if (loading) {
     return (
       <main className="flex-1 max-w-7xl mx-auto px-4 py-20 text-center w-full flex flex-col items-center justify-center min-h-[50vh]">
+        <SEO title="Loading article..." description="Loading article..." />
         <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-accent mb-4"></div>
         <p className="text-ink-light">Loading article...</p>
       </main>
@@ -1058,7 +1270,7 @@ const ArticlePage = () => {
   if (!article) {
     return (
       <main className="flex-1 max-w-7xl mx-auto px-4 py-20 text-center w-full">
-        <SEO title="Article Not Found" description="The requested article does not exist or has been removed." />
+        <SEO title="Article Not Found" description="The requested article does not exist or has been removed." noindex />
         <h1 className="text-4xl font-serif font-bold mb-4">Article Not Found</h1>
         <p className="text-ink-light mb-8">The article you are looking for does not exist or has been removed.</p>
         <Link to="/" className="px-6 py-3 bg-ink text-paper font-bold uppercase tracking-wider text-sm hover:bg-ink-light transition-colors">
@@ -1096,50 +1308,94 @@ const ArticlePage = () => {
     }
   };
 
+  const newsArticleSchema = {
+    "@context": "https://schema.org",
+    "@type": "NewsArticle",
+    "headline": article.title,
+    "image": article.imageUrl ? [getAbsoluteImageUrl(article.imageUrl, article.slug || article.id) + '?v=2'] : [`${getOrigin()}/og/${article.slug || article.id}.png`],
+    "datePublished": article.createdAt ? new Date(article.createdAt).toISOString() : '',
+    "dateModified": article.updatedAt ? new Date(article.updatedAt).toISOString() : (article.createdAt ? new Date(article.createdAt).toISOString() : ''),
+    "author": [{
+      "@type": "Person",
+      "name": article.author,
+      "jobTitle": article.role
+    }],
+    "publisher": {
+      "@type": "NewsMediaOrganization",
+      "name": "Lensa Insignia",
+      "url": getOrigin(),
+      "logo": {
+        "@type": "ImageObject",
+        "url": `${getOrigin()}/favicon.svg`,
+        "width": 64,
+        "height": 64
+      }
+    },
+    "description": getFirstParagraph(article) || article.excerpt || article.subtitle || article.title,
+    "articleSection": article.category,
+    "inLanguage": "id",
+    "isAccessibleForFree": true,
+    "url": `${getOrigin()}/article/${article.slug || article.id}`,
+    "speakable": {
+      "@type": "SpeakableSpecification",
+      "cssSelector": ["h1", "article p"]
+    },
+    "mainEntityOfPage": {
+      "@type": "WebPage",
+      "@id": `${getOrigin()}/article/${article.slug || article.id}`
+    }
+  };
+
+  const breadcrumbSchema = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": getOrigin()
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": article.category,
+        "item": `${getOrigin()}/category/${article.category.toLowerCase()}`
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": article.title,
+        "item": `${getOrigin()}/article/${article.id}`
+      }
+    ]
+  };
+
   return (
     <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
       <SEO 
         title={article.title} 
-        description={article.excerpt} 
+        description={getFirstParagraph(article) || article.excerpt || article.subtitle || article.title}
         type="article"
-        imageUrl={`${getOrigin()}/og/${article.id}.png`}
+        url={`${getOrigin()}/article/${article.slug || article.id}`}
+        imageUrl={getAbsoluteImageUrl(article.imageUrl, article.slug || article.id)}
         author={article.author}
         datePublished={article.createdAt ? new Date(article.createdAt).toISOString() : undefined}
-        schemaMarkup={{
-          "@context": "https://schema.org",
-          "@type": "NewsArticle",
-          "headline": article.title,
-          "image": article.imageUrl ? [article.imageUrl] : [],
-          "datePublished": article.createdAt ? new Date(article.createdAt).toISOString() : '',
-          "dateModified": article.updatedAt ? new Date(article.updatedAt).toISOString() : (article.createdAt ? new Date(article.createdAt).toISOString() : ''),
-          "author": [{
-            "@type": "Person",
-            "name": article.author,
-            "jobTitle": article.role
-          }],
-          "publisher": {
-            "@type": "NewsMediaOrganization",
-            "name": "Lensa Insignia",
-            "url": getOrigin(),
-            "logo": {
-              "@type": "ImageObject",
-              "url": `${getOrigin()}/favicon.svg`,
-              "width": 64,
-              "height": 64
-            }
-          },
-          "description": article.excerpt,
-          "articleSection": article.category,
-          "mainEntityOfPage": {
-            "@type": "WebPage",
-            "@id": `${getOrigin()}/article/${article.id}`
-          }
-        }}
+        dateModified={article.updatedAt ? new Date(article.updatedAt).toISOString() : undefined}
+        section={article.category}
+        schemaMarkup={[newsArticleSchema, breadcrumbSchema]}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-8 xl:col-span-9 flex flex-col">
-          
+          <Breadcrumb 
+            items={[
+              { label: article.category, url: `/category/${article.category.toLowerCase()}` },
+              { label: article.title }
+            ]} 
+            className="mb-4"
+          />
+
           <header className="mb-6 sm:mb-8">
             <Link to={`/?category=${article.category}`} className="text-accent font-bold uppercase tracking-wider text-xs sm:text-sm mb-3 sm:mb-4 inline-block hover:underline">
               {article.category}
@@ -1172,10 +1428,10 @@ const ArticlePage = () => {
               {/* Share row */}
               <div className="flex items-center justify-between sm:justify-end space-x-2">
                 <div className="flex space-x-1.5 sm:space-x-2 relative text-ink">
-                  <button onClick={() => handleShare('twitter')} className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gray-100 hover:bg-[#1DA1F2] hover:text-white transition-colors" aria-label="Share on Twitter"><Twitter className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
-                  <button onClick={() => handleShare('facebook')} className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gray-100 hover:bg-[#4267B2] hover:text-white transition-colors" aria-label="Share on Facebook"><Facebook className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
-                  <button onClick={() => handleShare('linkedin')} className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gray-100 hover:bg-[#0077B5] hover:text-white transition-colors" aria-label="Share on LinkedIn"><Linkedin className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
-                  <button onClick={() => handleShare('copy')} className="flex items-center space-x-1.5 px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 transition-colors relative" aria-label="Copy Link">
+                  <button type="button" onClick={() => handleShare('twitter')} className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gray-100 hover:bg-[#1DA1F2] hover:text-white transition-colors" aria-label="Share on Twitter"><Twitter className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
+                  <button type="button" onClick={() => handleShare('facebook')} className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gray-100 hover:bg-[#4267B2] hover:text-white transition-colors" aria-label="Share on Facebook"><Facebook className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
+                  <button type="button" onClick={() => handleShare('linkedin')} className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gray-100 hover:bg-[#0077B5] hover:text-white transition-colors" aria-label="Share on LinkedIn"><Linkedin className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
+                  <button type="button" onClick={() => handleShare('copy')} className="flex items-center space-x-1.5 px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 transition-colors relative" aria-label="Copy Link">
                     <LinkIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     <span className="text-xs sm:text-sm font-semibold hidden sm:inline-block">Copy Link</span>
                     {copied && (
@@ -1185,7 +1441,7 @@ const ArticlePage = () => {
                     )}
                   </button>
                   {user && (
-                    <button
+                    <button type="button"
                       onClick={() => toggleBookmark(article.id)}
                       className={`flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full transition-colors ${isBookmarked(article.id) ? 'bg-accent text-white' : 'bg-gray-100 hover:bg-gray-200'}`}
                       aria-label={isBookmarked(article.id) ? 'Remove bookmark' : 'Bookmark article'}
@@ -1205,20 +1461,12 @@ const ArticlePage = () => {
                 alt={article.title} 
                 loading="eager" 
                 decoding="async"
-                className="w-full h-[300px] sm:h-[500px] object-cover rounded-sm mb-3 bg-gray-100" 
+                className="w-full h-[300px] sm:h-[500px] object-cover rounded-sm bg-gray-100" 
               />
             ) : null}
-            <figcaption className="text-xs text-ink-light text-right">
-              Photography by Lensa Insignia / AP
-            </figcaption>
           </figure>
 
-          <div className="prose prose-lg max-w-none font-serif text-ink leading-relaxed" data-color-mode="light">
-            {/* Inline float ad — positioned in the content flow */}
-            <div className="my-10 hidden md:flex flex-col items-center float-right ml-8 mb-4">
-              <span className="text-[9px] uppercase tracking-widest text-gray-400 mb-1 not-prose">Advertisement</span>
-              <AdSlot width="300px" height="250px" />
-            </div>
+          <div className="prose prose-lg max-w-none font-serif text-ink leading-relaxed" data-color-mode={colorMode}>
 
             {article.contentStr ? (
               <MarkdownRenderer source={article.contentStr} />
@@ -1280,6 +1528,11 @@ const ArticlePage = () => {
               </div>
             </div>
           )}
+
+          {/* Bottom ad slot */}
+          <div className="w-full py-8 mt-8 border-t border-border flex justify-center">
+            <AdSlot width="100%" height="150px" format="fluid" />
+          </div>
         </div>
 
         <Sidebar />
@@ -1290,158 +1543,118 @@ const ArticlePage = () => {
 
 const StaticPage = ({ title }: { title: string }) => {
   const content: Record<string, { description: string; body: React.ReactNode }> = {
-    "Our Story": {
-      description: "Learn about Lensa Insignia — our history, mission, and commitment to unbiased journalism since 1924.",
+    "Sejarah Redaksi": {
+      description: "Lensa Insignia merupakan media berita digital yang didirikan pada tahun 2026 sebagai wadah penyebaran informasi, edukasi, dan publikasi berbagai isu sosial, pendidikan, pemerintahan, serta kemasyarakatan.",
       body: (
         <>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">F</span>ounded in 1924, Lensa Insignia began as a small regional newspaper with a single conviction: that informed citizens make better decisions. Nearly a century later, that conviction remains the core of everything we do.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">L</span>ensa Insignia merupakan media berita digital yang didirikan pada tahun 2026 sebagai wadah penyebaran informasi, edukasi, dan publikasi berbagai isu sosial, pendidikan, pemerintahan, serta kemasyarakatan. Kehadirannya dilatarbelakangi oleh kebutuhan akan media yang mampu menyajikan informasi secara cepat, akurat, dan berimbang di tengah perkembangan era digital. Sejak awal berdiri, Lensa Insignia berkomitmen menjadi sarana literasi publik dengan mengedepankan prinsip jurnalistik yang profesional, informatif, dan terpercaya.
           </p>
-          <p className="mb-6">We are an independent news organization committed to factual, unbiased reporting. Our editorial decisions are made free from commercial or political influence. We hold ourselves to the highest standards of journalistic integrity, and we correct our mistakes publicly and promptly.</p>
-          <blockquote className="border-l-4 border-accent pl-6 py-2 my-8 text-2xl italic font-serif text-ink-light">
-            "The mission of journalism is to inform citizens, challenge power, and illuminate the truth — no matter how inconvenient."
-          </blockquote>
-          <p className="mb-6">Today, Lensa Insignia reaches readers across the globe covering World affairs, Politics, Business, Technology, Science, Health, Sports, Arts, and Opinion. Our newsroom is staffed by award-winning journalists, editors, and photojournalists who work tirelessly to bring you stories that matter.</p>
-          <p className="mb-6">We are funded through a combination of advertising, subscriptions, and grants from journalistic foundations. We do not accept funding from political parties, governments, or corporations with interests in our coverage areas.</p>
         </>
       )
     },
-    "Careers": {
-      description: "Join the Lensa Insignia team. Explore open positions in journalism, technology, product, and operations.",
+    "Struktur Redaksi": {
+      description: "Membangun media berita yang adaptif dan tepercaya memerlukan fondasi kepemimpinan yang solid serta pembagian peran yang strategis.",
       body: (
         <>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">W</span>e are always looking for talented, curious, and driven people to join the Lensa Insignia team. Whether you are a seasoned journalist, a developer, or a product designer, we want to hear from you.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">M</span>embangun media berita yang adaptif dan tepercaya memerlukan fondasi kepemimpinan yang solid serta pembagian peran yang strategis. Struktur organisasi kami dirancang secara ramping namun fungsional, memastikan setiap lini operasional bergerak cepat, efisien, dan profesional. Di bawah komando jurnalisme yang berintegritas, tim ini siap menyajikan informasi yang akurat sekaligus menjaga keberlanjutan bisnis media secara modern.
           </p>
-          <p className="mb-6">At Lensa Insignia, you will work alongside some of the best minds in modern journalism and technology. We offer a collaborative, diverse, and remote-friendly work environment.</p>
-          <h2 className="text-2xl font-black mt-8 mb-4">Open Roles</h2>
-          <ul className="space-y-3 mb-6 list-disc pl-6">
-            <li>Senior Political Correspondent</li>
-            <li>Data Journalist</li>
-            <li>Full-Stack Engineer (React / Node.js)</li>
-            <li>UX Designer</li>
-            <li>Social Media Editor</li>
-          </ul>
-          <p className="mb-6">To apply, send your CV and a cover letter to <strong>careers@lensainsignia.com</strong>. Include the role title in your subject line.</p>
+          <div className="mt-8 border-t border-border pt-6 font-sans">
+            <ol className="space-y-3 text-lg text-ink-light list-decimal pl-6">
+              <li><strong>Pimpinan Redaksi :</strong> Muhammad Rifky Khorairoh</li>
+              <li><strong>Kepala Reporter :</strong> Dhava Asmara Putra</li>
+              <li><strong>Kepala Teknisi IT :</strong> I Made Dwi Sucaya Putra</li>
+              <li><strong>Manajer Operasional :</strong> I Made Jaya Sedana</li>
+              <li><strong>Manajer Public Relation :</strong> Putu Ari Wijaya Pratama</li>
+            </ol>
+          </div>
         </>
       )
     },
-    "Journalistic Ethics": {
-      description: "Read the Lensa Insignia editorial standards, ethics policy, and commitment to accuracy, fairness, and transparency.",
+    "Kode Etik Jurnalis": {
+      description: "Kode Etik Jurnalistik merupakan seperangkat norma, prinsip, dan kaidah etika profesi yang wajib dipatuhi oleh setiap wartawan dalam melaksanakan kegiatan jurnalistik.",
       body: (
         <>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">E</span>thics are not optional in journalism — they are the foundation. At Lensa Insignia, every reporter, editor, and contributor is bound by the following principles.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">K</span>ode Etik Jurnalistik merupakan seperangkat norma, prinsip, dan kaidah etika profesi yang wajib dipatuhi oleh setiap wartawan dalam melaksanakan kegiatan jurnalistik. Kode etik ini berfungsi sebagai pedoman perilaku profesional guna menjamin pelaksanaan kemerdekaan pers yang bertanggung jawab sebagaimana diamanatkan dalam Undang-Undang Nomor 40 Tahun 1999 tentang Pers. Selain itu, kode etik menjadi instrumen pengendalian moral profesi untuk memastikan bahwa setiap produk jurnalistik disusun berdasarkan prinsip kebenaran, akurasi, independensi, dan kepentingan publik.
           </p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Accuracy</h2>
-          <p className="mb-6">We verify facts before publishing. When we make mistakes, we correct them clearly and promptly with a correction notice appended to the original article.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Independence</h2>
-          <p className="mb-6">Our editorial decisions are made independently of advertisers, sponsors, and outside interests. We do not accept gifts, free travel, or any benefit from sources we cover.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Fairness</h2>
-          <p className="mb-6">We represent all sides of a story fairly. Subjects of criticism are given the opportunity to respond before publication.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Transparency</h2>
-          <p className="mb-6">We disclose conflicts of interest. We identify anonymous sources only when necessary for public interest reporting and after careful editorial review.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Corrections Policy</h2>
-          <p className="mb-6">Corrections are published at the top of the affected article and logged in our corrections archive. We do not silently alter published content.</p>
-          <p className="mb-6">To report an error or raise an ethics concern, contact <strong>ethics@lensainsignia.com</strong>.</p>
+          <p className="mb-6">
+            Di Indonesia, Kode Etik Jurnalistik ditetapkan dan disepakati oleh organisasi-organisasi wartawan serta Dewan Pers pada tanggal 14 Maret 2006. Kode etik tersebut terdiri atas 11 pasal yang mengatur hak, kewajiban, larangan, serta tanggung jawab wartawan dalam proses pencarian, pengolahan, dan penyebarluasan informasi kepada masyarakat. Pengaturan tersebut mencakup kewajiban wartawan untuk bersikap independen, menghasilkan berita yang akurat dan berimbang, menempuh cara-cara profesional dalam memperoleh informasi, melakukan verifikasi fakta, menghormati asas praduga tak bersalah, melindungi identitas narasumber tertentu, serta memberikan hak jawab dan hak koreksi kepada pihak yang dirugikan oleh pemberitaan.
+          </p>
+          <p className="mb-6">
+            Sebagai media berita digital Lensa Insignia menempatkan prinsip akurasi, verifikasi, keberimbangan, independensi, dan profesionalitas sebagai dasar dalam setiap proses peliputan, pengolahan, hingga publikasi informasi. Seluruh wartawan, kontributor, editor, dan pihak yang terlibat dalam kegiatan redaksional wajib menjunjung tinggi ketentuan Kode Etik Jurnalistik yang terdiri atas sebelas pasal, termasuk kewajiban menyajikan berita yang faktual dan berimbang, menghormati asas praduga tak bersalah, melindungi hak narasumber, menjaga kerahasiaan identitas yang dilindungi, serta memberikan hak jawab dan hak koreksi kepada pihak yang berkepentingan.
+          </p>
         </>
       )
     },
-    "Contact Us": {
-      description: "Get in touch with the Lensa Insignia newsroom. Contact us for tips, press inquiries, corrections, or general questions.",
+    "Hubungi Kami": {
+      description: "Hubungi redaksi Lensa Insignia untuk kerja sama media partner, publikasi, dan informasi lebih lanjut.",
       body: (
         <>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">W</span>e welcome tips, story ideas, corrections, and feedback from our readers. Use the contacts below to reach the right team.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">L</span>ensa Insignia membuka kesempatan kerja sama sebagai Media Partner untuk berbagai kegiatan, seperti acara organisasi, komunitas, pageant, seminar, konferensi, kompetisi, kegiatan sosial, maupun event lainnya. Melalui kemitraan ini, Lensa Insignia siap mendukung publikasi dan penyebarluasan informasi kegiatan secara profesional guna meningkatkan jangkauan, eksposur, dan dampak positif bagi masyarakat. Untuk informasi lebih lanjut, silakan menghubungi redaksi Lensa Insignia melalui kontak resmi yang tersedia.
           </p>
-          <h2 className="text-2xl font-black mt-8 mb-3">News Tips</h2>
-          <p className="mb-6">Have a story we should investigate? Email us at <strong>tips@lensainsignia.com</strong>. For sensitive tips, consider using a secure channel such as Signal.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Press & Media Inquiries</h2>
-          <p className="mb-6">For interview requests and media inquiries, contact our communications team at <strong>press@lensainsignia.com</strong>.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Corrections</h2>
-          <p className="mb-6">To report a factual error, email <strong>corrections@lensainsignia.com</strong> with the article URL and the specific inaccuracy.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">General Enquiries</h2>
-          <p className="mb-6">For all other questions, reach us at <strong>hello@lensainsignia.com</strong>.</p>
+          <div className="mt-8 border-t border-border pt-6 font-sans">
+            <h2 className="text-2xl font-black mb-4">Kontak Redaksi</h2>
+            <ul className="space-y-3 text-lg text-ink-light">
+              <li><strong>Contact Person:</strong> 082284054989</li>
+            </ul>
+          </div>
         </>
       )
     },
-    "Terms of Service": {
-      description: "Read the Lensa Insignia Terms of Service governing use of our website, content, and services.",
+    "Ketentuan Redaksi": {
+      description: "Dalam rangka menjaga kualitas, akurasi, dan kredibilitas pemberitaan, Lensa Insignia menetapkan ketentuan redaksi sebagai pedoman...",
       body: (
         <>
-          <p className="text-sm text-ink-light mb-8">Last updated: January 1, 2025</p>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">B</span>y accessing or using the Lensa Insignia website and services, you agree to be bound by these Terms of Service. Please read them carefully.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">D</span>alam rangka menjaga kualitas, akurasi, dan kredibilitas pemberitaan, Lensa Insignia menetapkan ketentuan redaksi sebagai pedoman dalam proses penerimaan, penyuntingan, dan publikasi karya jurnalistik maupun naskah publikasi dari berbagai pihak. Seluruh materi yang diterbitkan wajib mematuhi standar jurnalistik, ketentuan peraturan perundang-undangan yang berlaku, serta prinsip-prinsip etika pers yang berlaku di Indonesia.
           </p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Use of Content</h2>
-          <p className="mb-6">All content published on Lensa Insignia — including articles, photographs, graphics, and data — is the intellectual property of Lensa Insignia Media Group or its contributors. You may not reproduce, redistribute, or commercially exploit any content without prior written permission.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">User Accounts</h2>
-          <p className="mb-6">You are responsible for maintaining the security of your account credentials. Lensa Insignia is not liable for any loss or damage arising from unauthorized account access.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Prohibited Conduct</h2>
-          <p className="mb-6">You may not use our services to post illegal, harassing, defamatory, or misleading content. We reserve the right to terminate accounts that violate these terms.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Limitation of Liability</h2>
-          <p className="mb-6">Lensa Insignia is provided "as is" without warranties of any kind. We are not liable for any direct or indirect damages arising from your use of the site.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Changes to Terms</h2>
-          <p className="mb-6">We may update these Terms at any time. Continued use of the site after changes constitutes acceptance of the revised Terms.</p>
-          <p className="mb-6">Questions? Contact us at <strong>legal@lensainsignia.com</strong>.</p>
+          <h2 className="text-2xl font-black mt-8 mb-3 font-sans">Ketentuan Redaksi:</h2>
+          <ol className="space-y-3 mb-6 list-decimal pl-6 font-sans text-ink-light">
+            <li>Naskah yang dikirimkan harus merupakan karya asli dan tidak mengandung unsur plagiarisme.</li>
+            <li>Setiap informasi, data, dan kutipan yang disampaikan menjadi tanggung jawab penulis atau pengirim naskah.</li>
+            <li>Naskah tidak boleh mengandung unsur fitnah, ujaran kebencian, diskriminasi, pornografi, perjudian, maupun pelanggaran hukum lainnya.</li>
+            <li>Redaksi berhak melakukan penyuntingan terhadap naskah tanpa mengubah substansi pokok informasi.</li>
+            <li>Redaksi berhak menolak, menunda, atau tidak menerbitkan naskah yang tidak sesuai dengan kebijakan editorial Lensa Insignia.</li>
+            <li>Publikasi yang telah diterbitkan dapat diperbaiki atau dikoreksi apabila ditemukan kekeliruan data maupun informasi.</li>
+            <li>Setiap bentuk kerja sama publikasi, peliputan, dan media partner harus melalui persetujuan redaksi.</li>
+            <li>Narasumber dan kontributor wajib memberikan informasi yang benar, akurat, dan dapat dipertanggungjawabkan.</li>
+            <li>Seluruh aktivitas jurnalistik Lensa Insignia berpedoman pada Kode Etik Jurnalistik dan peraturan pers yang berlaku.</li>
+            <li>Keputusan redaksi terkait penerbitan dan pengelolaan konten bersifat final sesuai kebijakan editorial media.</li>
+          </ol>
+          <p className="mb-6 font-sans text-ink-light">Ketentuan ini disusun sebagai bentuk komitmen Lensa Insignia dalam menghadirkan informasi yang kredibel, berimbang, dan bertanggung jawab kepada publik.</p>
         </>
       )
     },
-    "Privacy Policy": {
-      description: "Read the Lensa Insignia Privacy Policy. Learn how we collect, use, and protect your personal data.",
+    "Kebijakan Privasi": {
+      description: "Lensa Insignia berkomitmen untuk menjaga kerahasiaan dan keamanan data pribadi pengguna, narasumber, kontributor, serta mitra kerja.",
       body: (
         <>
-          <p className="text-sm text-ink-light mb-8">Last updated: January 1, 2025</p>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">Y</span>our privacy matters to us. This policy explains what personal data Lensa Insignia collects, why we collect it, and how we use and protect it.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">L</span>ensa Insignia berkomitmen untuk menjaga kerahasiaan dan keamanan data pribadi pengguna, narasumber, kontributor, serta mitra kerja. Setiap informasi yang diperoleh akan digunakan secara bertanggung jawab sesuai kebutuhan operasional media dan tidak akan disebarluaskan kepada pihak lain tanpa persetujuan yang bersangkutan, kecuali diwajibkan oleh ketentuan hukum yang berlaku. Dengan mengakses dan menggunakan layanan Lensa Insignia, pengguna dianggap telah memahami dan menyetujui kebijakan privasi yang diterapkan oleh redaksi.
           </p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Data We Collect</h2>
-          <p className="mb-6">We collect information you provide directly (such as your email address when you register or subscribe), as well as usage data collected automatically (such as pages visited and browser type) via analytics tools.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">How We Use Your Data</h2>
-          <p className="mb-6">We use your data to provide and improve our services, send newsletters you have opted into, and comply with legal obligations. We do not sell your personal data to third parties.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Cookies</h2>
-          <p className="mb-6">We use cookies for authentication, analytics, and advertising. You can manage cookie preferences in your browser settings. See our <Link to="/cookies" className="text-accent hover:underline">Cookie Policy</Link> for details.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Your Rights</h2>
-          <p className="mb-6">Depending on your location, you may have the right to access, correct, delete, or export your personal data. To exercise these rights, contact <strong>privacy@lensainsignia.com</strong>.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Data Retention</h2>
-          <p className="mb-6">We retain personal data for as long as your account is active or as required by law. You may request deletion of your account and associated data at any time.</p>
         </>
       )
     },
-    "Cookie Policy": {
-      description: "Learn how Lensa Insignia uses cookies and similar technologies on our website.",
+    "Ketentuan Pengguna": {
+      description: "Dengan mengakses dan menggunakan platform Lensa Insignia, setiap pengguna dianggap telah memahami dan menyetujui seluruh ketentuan yang berlaku.",
       body: (
         <>
-          <p className="text-sm text-ink-light mb-8">Last updated: January 1, 2025</p>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">C</span>ookies are small text files stored on your device when you visit a website. This policy explains how Lensa Insignia uses cookies and your choices regarding them.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">D</span>engan mengakses dan menggunakan platform Lensa Insignia, setiap pengguna dianggap telah memahami dan menyetujui seluruh ketentuan yang berlaku. Pengguna wajib menggunakan layanan secara bertanggung jawab, tidak melanggar peraturan perundang-undangan, serta tidak menyebarkan informasi yang mengandung unsur hoaks, fitnah, ujaran kebencian, atau konten yang bertentangan dengan norma hukum and etika. Lensa Insignia berhak melakukan pembatasan, penghapusan, atau tindakan lainnya terhadap konten maupun aktivitas pengguna yang dinilai melanggar ketentuan yang berlaku.
           </p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Essential Cookies</h2>
-          <p className="mb-6">These cookies are required for the site to function — for example, to keep you logged in. You cannot opt out of essential cookies.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Analytics Cookies</h2>
-          <p className="mb-6">We use analytics tools to understand how readers use our site. This helps us improve content and user experience. Analytics data is aggregated and anonymized.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Advertising Cookies</h2>
-          <p className="mb-6">We display advertising on our site. Ad partners may set cookies to serve relevant ads based on your interests. You can opt out of interest-based advertising via your browser settings or through industry opt-out tools.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Managing Cookies</h2>
-          <p className="mb-6">You can control and delete cookies through your browser settings. Note that disabling cookies may affect the functionality of certain parts of the site.</p>
         </>
       )
     },
-    "Accessibility": {
-      description: "Lensa Insignia's commitment to digital accessibility and how to report accessibility issues.",
+    "Aksesibilitas": {
+      description: "Lensa Insignia berkomitmen untuk menyediakan akses informasi yang mudah, inklusif, dan dapat dijangkau oleh seluruh lapisan masyarakat.",
       body: (
         <>
-          <p className="text-xl leading-relaxed mb-6">
-            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">L</span>ensa Insignia is committed to making our website accessible to all users, including those with disabilities. We work to conform to the Web Content Accessibility Guidelines (WCAG) 2.1 Level AA.
+          <p className="text-xl leading-relaxed mb-6 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">L</span>ensa Insignia berkomitmen untuk menyediakan akses informasi yang mudah, inklusif, dan dapat dijangkau oleh seluruh lapisan masyarakat. Melalui platform digital yang responsif dan mudah digunakan, Lensa Insignia berupaya memastikan setiap pengguna dapat mengakses berita, informasi, dan layanan media secara nyaman, cepat, dan tanpa hambatan.
           </p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Our Commitment</h2>
-          <p className="mb-6">We continuously review our site for accessibility barriers and work to resolve them. This includes providing text alternatives for images, ensuring keyboard navigability, and maintaining sufficient color contrast.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Known Limitations</h2>
-          <p className="mb-6">Some third-party content embedded on our site (such as advertising or social media widgets) may not fully conform to accessibility standards. We work with our partners to improve this.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Reporting Issues</h2>
-          <p className="mb-6">If you experience an accessibility barrier on our site, please contact us at <strong>accessibility@lensainsignia.com</strong>. Include the URL of the page and a description of the issue. We aim to respond within 5 business days.</p>
-          <h2 className="text-2xl font-black mt-8 mb-3">Alternative Formats</h2>
-          <p className="mb-6">If you require content in an alternative format, please contact us and we will do our best to accommodate your request.</p>
         </>
       )
     },
@@ -1459,6 +1672,161 @@ const StaticPage = ({ title }: { title: string }) => {
           <h2 className="text-2xl font-black mt-8 mb-3">Tech & Science Digest</h2>
           <p className="mb-6">The latest developments in technology, science, and health. Sent every Tuesday and Thursday.</p>
           <p className="mb-6">To subscribe, register for a free account and manage your newsletter preferences in your profile.</p>
+        </>
+      )
+    },
+    "Pricelist Publikasi": {
+      description: "Daftar harga dan paket publikasi berita di Lensa Insignia. Temukan paket open publisher yang sesuai dengan kebutuhan Anda.",
+      body: (
+        <>
+          <p className="text-xl leading-relaxed mb-8 font-serif">
+            <span className="float-left text-7xl font-black leading-none pr-3 pt-2 text-ink">L</span>ensa Insignia menyediakan layanan publikasi berita yang cepat, profesional, dan tepercaya. Kami menawarkan berbagai Paket Open Publisher untuk volume penerbitan yang lebih tinggi guna memenuhi kebutuhan publikasi rilis berita, promosi, kegiatan, atau kampanye informasi Anda dengan harga yang jauh lebih terjangkau.
+          </p>
+          
+          <div className="border border-border p-6 rounded-sm bg-gray-50 dark:bg-gray-900/30 my-8 font-sans">
+            <h3 className="text-xl font-bold mb-2 font-serif text-ink">Layanan Open Publisher</h3>
+            <p className="text-sm text-ink-light mb-4">Layanan khusus bagi kontributor aktif, agensi PR, penulis lepas, dan mitra media untuk menerbitkan konten secara berkelanjutan dengan harga yang jauh lebih hemat.</p>
+            <p className="text-sm text-ink-light mb-4">Dengan sistem Open Publisher, Anda membeli kuota penerbitan terlebih dahulu dan dapat menggunakannya kapan saja sesuai kebutuhan editorial Anda.</p>
+            <div className="border-t border-border pt-4 text-xs text-ink-light">
+              * Hubungi redaksi Lensa Insignia untuk mendaftar akun penulis/publisher.
+            </div>
+          </div>
+
+          <h2 className="text-2xl font-black mt-10 mb-4 font-serif text-ink border-b border-border pb-2">List Harga Paket Open Publisher</h2>
+          <div className="overflow-x-auto my-6 font-sans">
+            <table className="min-w-full divide-y divide-border border border-border">
+              <thead className="bg-gray-50 dark:bg-gray-900/50">
+                <tr>
+                  <th className="px-6 py-3 text-left text-xs font-bold text-ink uppercase tracking-wider">Jumlah Penerbitan</th>
+                  <th className="px-6 py-3 text-left text-xs font-bold text-ink uppercase tracking-wider">Total Harga</th>
+                  <th className="px-6 py-3 text-left text-xs font-bold text-ink uppercase tracking-wider">Harga per Penerbitan</th>
+                  <th className="px-6 py-3 text-left text-xs font-bold text-ink uppercase tracking-wider">Status Hemat</th>
+                </tr>
+              </thead>
+              <tbody className="bg-paper divide-y divide-border text-sm text-ink-light">
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">1 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 10.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 10.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-gray-100 dark:bg-gray-800 text-ink-light rounded-sm">Paket Dasar</span></td>
+                </tr>
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">3 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 15.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 5.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-400 font-semibold rounded-sm">Hemat 50%</span></td>
+                </tr>
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">5 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 27.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 5.400</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-400 font-semibold rounded-sm">Hemat 46%</span></td>
+                </tr>
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">7 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 50.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 7.142</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-400 font-semibold rounded-sm">Hemat 28%</span></td>
+                </tr>
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">15 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 100.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 6.667</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-400 font-semibold rounded-sm">Hemat 33%</span></td>
+                </tr>
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">25 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 175.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 7.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-400 font-semibold rounded-sm">Hemat 30%</span></td>
+                </tr>
+                <tr className="hover:bg-gray-50/50 dark:hover:bg-gray-900/20">
+                  <td className="px-6 py-4 whitespace-nowrap font-bold">50 Penerbitan</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-ink font-semibold">Rp 325.000</td>
+                  <td className="px-6 py-4 whitespace-nowrap">Rp 6.500</td>
+                  <td className="px-6 py-4 whitespace-nowrap"><span className="px-2 py-0.5 text-xs bg-red-100 dark:bg-red-900/30 text-accent font-bold rounded-sm">Terhemat (Rp 6.500/Rilis)</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+
+          <div className="mt-8 border-t border-border pt-6 font-sans">
+            <h3 className="text-xl font-bold mb-4 text-ink">Cara Pemesanan & Publikasi</h3>
+            
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+              <div className="space-y-4">
+                <div className="flex gap-3">
+                  <div className="flex-shrink-0 w-6 h-6 rounded-full bg-accent text-white flex items-center justify-center text-xs font-bold">1</div>
+                  <div>
+                    <h4 className="text-sm font-bold text-ink mb-1">Pilih Paket</h4>
+                    <p className="text-xs text-ink-light">Tentukan jumlah kuota penerbitan yang Anda butuhkan berdasarkan daftar harga paket Open Publisher di atas.</p>
+                  </div>
+                </div>
+                
+                <div className="flex gap-3">
+                  <div className="flex-shrink-0 w-6 h-6 rounded-full bg-accent text-white flex items-center justify-center text-xs font-bold">2</div>
+                  <div>
+                    <h4 className="text-sm font-bold text-ink mb-1">Kirim ke WhatsApp Redaksi</h4>
+                    <p className="text-xs text-ink-light">Kirimkan rincian pesanan Anda (nama pemesan/instansi, paket yang dipilih, beserta lampiran naskah berita) langsung ke kontak redaksi kami.</p>
+                  </div>
+                </div>
+
+                <div className="flex gap-3">
+                  <div className="flex-shrink-0 w-6 h-6 rounded-full bg-accent text-white flex items-center justify-center text-xs font-bold">3</div>
+                  <div>
+                    <h4 className="text-sm font-bold text-ink mb-1">Verifikasi & Input Kuota</h4>
+                    <p className="text-xs text-ink-light">Tim redaksi akan memverifikasi pembayaran dan memasukkan kuota penerbitan Anda.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-gray-50 dark:bg-gray-900/20 p-5 border border-border rounded-sm flex flex-col justify-between">
+                <div>
+                  <h4 className="text-sm font-bold text-ink mb-2">Kontak Resmi Redaksi</h4>
+                  <p className="text-xs text-ink-light mb-4">Untuk pemesanan paket Open Publisher, pengiriman rilis media partner, atau pertanyaan seputar ketentuan kerja sama publikasi:</p>
+                  
+                  <div className="space-y-2 mb-4">
+                    <div className="flex justify-between items-center text-xs border-b border-border/50 pb-2">
+                      <span className="text-ink-light">WhatsApp 1:</span>
+                      <span className="font-mono text-ink font-semibold">082284054989</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs border-b border-border/50 pb-2">
+                      <span className="text-ink-light">WhatsApp 2:</span>
+                      <span className="font-mono text-ink font-semibold">081237729115</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs border-b border-border/50 pb-2">
+                      <span className="text-ink-light">Jam Layanan Redaksi:</span>
+                      <span className="text-ink font-semibold">24 Jam</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs border-b border-border/50 pb-2">
+                      <span className="text-ink-light">No. Rekening BCA:</span>
+                      <span className="font-mono text-ink font-semibold">4040729611</span>
+                    </div>
+                  </div>
+                </div>
+                
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <a 
+                    href="https://wa.me/6282284054989" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex-1 bg-accent hover:bg-red-800 text-white font-bold py-2.5 px-4 text-xs uppercase tracking-wider transition-colors text-center block rounded-sm shadow-sm"
+                  >
+                    WhatsApp 1
+                  </a>
+                  <a 
+                    href="https://wa.me/6281237729115" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex-1 bg-accent hover:bg-red-800 text-white font-bold py-2.5 px-4 text-xs uppercase tracking-wider transition-colors text-center block rounded-sm shadow-sm"
+                  >
+                    WhatsApp 2
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
         </>
       )
     },
@@ -1503,8 +1871,8 @@ const StaticPage = ({ title }: { title: string }) => {
 
 function AppContent({ initialArticles }: { initialArticles?: any[] }) {
   const { user, role, logout } = useAuth();
-  const [articles, setArticles] = useState<any[]>(initialArticles ?? ARTICLES);
-  const [loading, setLoading] = useState(initialArticles ? false : true);
+  const [articles, setArticles] = useState<any[]>(initialArticles && initialArticles.length > 0 ? initialArticles : ARTICLES);
+  const [loading, setLoading] = useState(initialArticles && initialArticles.length > 0 ? false : true);
   const [isBoardOpen, setIsBoardOpen] = useState(false);
   // SSR hydration guard: defer client-only UI (e.g. admin floating button)
   // until after mount so server and client first-render match exactly.
@@ -1516,21 +1884,14 @@ function AppContent({ initialArticles }: { initialArticles?: any[] }) {
       const { data, error } = await supabase
         .from('articles')
         .select('*')
+        .eq('status', 'published')
+        .order('createdAt', { ascending: false })
         .limit(50);
       if (error) throw error;
       const fetched = data || [];
-      
-      // Sort on client side to avoid excluding documents without createdAt
-      fetched.sort((a: any, b: any) => {
-        const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-        const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-        return timeB - timeA;
-      });
 
       if (fetched.length > 0) {
-        // Only show published articles to users
-        const publishedArticles = fetched.filter((a: any) => a.status === 'published');
-        setArticles(publishedArticles.length > 0 ? publishedArticles : fetched);
+        setArticles(fetched);
       } else {
         setArticles(ARTICLES);
       }
@@ -1590,14 +1951,15 @@ function AppContent({ initialArticles }: { initialArticles?: any[] }) {
 
             {/* Static pages */}
             <Route path="/newsletters" element={<StaticPage title="Newsletters" />} />
-            <Route path="/about" element={<StaticPage title="Our Story" />} />
-            <Route path="/careers" element={<StaticPage title="Careers" />} />
-            <Route path="/ethics" element={<StaticPage title="Journalistic Ethics" />} />
-            <Route path="/contact" element={<StaticPage title="Contact Us" />} />
-            <Route path="/terms" element={<StaticPage title="Terms of Service" />} />
-            <Route path="/privacy" element={<StaticPage title="Privacy Policy" />} />
-            <Route path="/cookies" element={<StaticPage title="Cookie Policy" />} />
-            <Route path="/accessibility" element={<StaticPage title="Accessibility" />} />
+            <Route path="/pricelist" element={<StaticPage title="Pricelist Publikasi" />} />
+            <Route path="/about" element={<StaticPage title="Sejarah Redaksi" />} />
+            <Route path="/redaksi" element={<StaticPage title="Struktur Redaksi" />} />
+            <Route path="/ethics" element={<StaticPage title="Kode Etik Jurnalis" />} />
+            <Route path="/contact" element={<StaticPage title="Hubungi Kami" />} />
+            <Route path="/terms" element={<StaticPage title="Ketentuan Redaksi" />} />
+            <Route path="/privacy" element={<StaticPage title="Kebijakan Privasi" />} />
+            <Route path="/cookies" element={<StaticPage title="Ketentuan Pengguna" />} />
+            <Route path="/accessibility" element={<StaticPage title="Aksesibilitas" />} />
 
             {/* 404 */}
             <Route path="*" element={<NotFoundPage />} />
@@ -1609,7 +1971,7 @@ function AppContent({ initialArticles }: { initialArticles?: any[] }) {
           {isClient && user && (role === 'admin' || role === 'dev') && (
             <>
               {/* Spark Button in bottom corner */}
-              <button 
+              <button type="button" 
                 onClick={() => setIsBoardOpen(true)}
                 className="fixed bottom-6 right-6 z-50 p-4 rounded-full text-white shadow-2xl hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center group cursor-pointer border-0"
                 style={{ background: 'linear-gradient(135deg, #8B5CF6 0%, #EC4899 50%, #EF4444 100%)', boxShadow: '0 10px 25px -5px rgba(139, 92, 246, 0.4)' }}
@@ -1641,7 +2003,7 @@ function AppContent({ initialArticles }: { initialArticles?: any[] }) {
                           <p className="text-xs text-purple-200">System Mode: {role.toUpperCase()}</p>
                         </div>
                       </div>
-                      <button 
+                      <button type="button" 
                         onClick={() => setIsBoardOpen(false)}
                         className="text-white/80 hover:text-white hover:bg-white/10 p-1.5 rounded-full transition-colors cursor-pointer border-0 bg-transparent"
                       >
@@ -1730,7 +2092,7 @@ function AppContent({ initialArticles }: { initialArticles?: any[] }) {
 
                     {/* Footer */}
                     <div className="p-6 border-t border-gray-150 bg-gray-50 text-center">
-                      <button 
+                      <button type="button" 
                         onClick={async () => { await logout(); setIsBoardOpen(false); }}
                         className="text-red-650 hover:text-red-800 font-bold text-sm flex items-center justify-center gap-1.5 w-full py-2.5 border border-red-200 hover:bg-red-50 rounded transition-colors cursor-pointer bg-transparent"
                       >

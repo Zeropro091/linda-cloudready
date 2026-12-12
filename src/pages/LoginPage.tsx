@@ -1,6 +1,7 @@
 // src/pages/LoginPage.tsx
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Helmet } from 'react-helmet-async';
 import { useAuth } from '../components/AuthProvider';
 
 export default function LoginPage() {
@@ -35,6 +36,11 @@ export default function LoginPage() {
 
   return (
     <main className="flex-1 flex items-center justify-center py-16 px-4 bg-gray-50">
+      <Helmet>
+        <title>Sign In | Lensa Insignia</title>
+        <meta name="description" content="Sign in to your Lensa Insignia account." />
+        <meta name="robots" content="noindex, follow" />
+      </Helmet>
       <div className="w-full max-w-md">
         <div className="bg-white p-8 rounded shadow-sm border border-gray-200">
           <div className="text-center mb-8">

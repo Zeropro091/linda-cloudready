@@ -28,7 +28,7 @@ if errorlevel 1 (
         $timeout = 60;
         $elapsed = 0;
         while ($elapsed -lt $timeout) {
-            try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:54321/auth/v1/health' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}
+            try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:54901/auth/v1/health' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}
             Start-Sleep -Seconds 2;
             $elapsed += 2;
         }
@@ -55,7 +55,7 @@ if errorlevel 1 (
 
 :wait_supabase
 echo   Waiting for Supabase API...
-powershell -Command "try { (Invoke-WebRequest -Uri 'http://127.0.0.1:54321/auth/v1/health' -UseBasicParsing -TimeoutSec 2).StatusCode } catch { exit 1 }" >nul
+powershell -Command "try { (Invoke-WebRequest -Uri 'http://127.0.0.1:54901/auth/v1/health' -UseBasicParsing -TimeoutSec 2).StatusCode } catch { exit 1 }" >nul
 if errorlevel 1 (
     timeout /t 2 /nobreak >nul
     goto wait_supabase

@@ -46,8 +46,8 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .editorial-divider-double {
-  border-top: 1px solid var(--color-ink);
-  border-bottom: 1px solid var(--color-ink);
+  border-top: 1px solid var(--color-accent);
+  border-bottom: 1px solid var(--color-accent);
   height: 4px;
   width: 100%;
 }
@@ -139,11 +139,68 @@ html.dark .prose blockquote { border-color: var(--color-border) !important; colo
 html.dark .prose code { background-color: #1f1f1f !important; color: #e8e8e8 !important; }
 html.dark .prose pre { background-color: #1a1a1a !important; }
 
+/* Dark mode: @uiw/react-md-editor rendered markdown preview */
+html.dark .wmde-markdown,
+html.dark .wmde-markdown-var,
+html.dark [data-color-mode="dark"] .wmde-markdown,
+html.dark [data-color-mode="dark"] .w-md-editor-preview {
+  background-color: var(--color-paper) !important;
+  color: var(--color-ink) !important;
+}
+html.dark .wmde-markdown h1,
+html.dark .wmde-markdown h2,
+html.dark .wmde-markdown h3,
+html.dark .wmde-markdown h4,
+html.dark .wmde-markdown h5,
+html.dark .wmde-markdown h6 { color: var(--color-ink) !important; }
+html.dark .wmde-markdown p { color: var(--color-ink) !important; }
+html.dark .wmde-markdown a { color: var(--color-accent) !important; }
+html.dark .wmde-markdown strong { color: var(--color-ink) !important; }
+html.dark .wmde-markdown em { color: var(--color-ink-light) !important; }
+html.dark .wmde-markdown blockquote {
+  border-left-color: var(--color-accent) !important;
+  background-color: #1a1a1a !important;
+  color: var(--color-ink-light) !important;
+}
+html.dark .wmde-markdown code {
+  background-color: #1f1f1f !important;
+  color: #e8e8e8 !important;
+}
+html.dark .wmde-markdown pre {
+  background-color: #1a1a1a !important;
+  border-color: #2a2a2a !important;
+}
+html.dark .wmde-markdown hr { border-color: var(--color-border) !important; }
+html.dark .wmde-markdown table th,
+html.dark .wmde-markdown table td {
+  border-color: var(--color-border) !important;
+  color: var(--color-ink) !important;
+}
+html.dark .wmde-markdown table tr { background-color: var(--color-paper) !important; }
+html.dark .wmde-markdown table tr:nth-child(2n) { background-color: #1a1a1a !important; }
+html.dark .wmde-markdown ul,
+html.dark .wmde-markdown ol,
+html.dark .wmde-markdown li { color: var(--color-ink) !important; }
+
 /* Dark mode: mobile anchor ad bar */
 html.dark .bg-white\/95 { background-color: rgba(15,15,15,0.95) !important; }
 
 /* Dark mode: footer */
-html.dark footer { background-color: #0a0a0a !important; }
+html.dark footer {
+  background-color: #0a0a0a !important;
+  color: #e8e8e8 !important;
+}
+html.dark footer h1,
+html.dark footer h2,
+html.dark footer h3,
+html.dark footer h4 { color: #ffffff !important; }
+html.dark footer p,
+html.dark footer span,
+html.dark footer a { color: #a0a0a0 !important; }
+html.dark footer a:hover { color: #ffffff !important; }
+html.dark footer .text-gray-300 { color: #d1d5db !important; }
+html.dark footer .text-gray-400 { color: #9ca3af !important; }
+html.dark footer .text-gray-500 { color: #888 !important; }
 
 /* Smooth transition for dark mode toggle */
 body, header, footer, aside, main, .bg-white, .bg-gray-50 {

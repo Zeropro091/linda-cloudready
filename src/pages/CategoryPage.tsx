@@ -4,6 +4,7 @@ import { useParams, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { useArticles } from '../App';
 import { getOrigin } from '../lib/ssrUtils';
+import { Breadcrumb } from '../components/Breadcrumb';
 
 const CATEGORY_DESCRIPTIONS: Record<string, string> = {
   world:    'Breaking news and analysis from around the globe — international affairs, conflicts, diplomacy, and global developments.',
@@ -35,6 +36,26 @@ export default function CategoryPage() {
     : 'Browse news categories on Lensa Insignia.';
 
   const canonicalUrl = `${getOrigin()}/category/${slug}`;
+  const heroImage = filtered[0]?.imageUrl || `${getOrigin()}/og-default.png`;
+
+  const breadcrumbSchema = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": getOrigin()
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": category || 'Category',
+        "item": canonicalUrl
+      }
+    ]
+  };
 
   if (loading) {
     return (
@@ -57,11 +78,22 @@ export default function CategoryPage() {
         <meta property="og:title" content={`${category} News | Lensa Insignia`} />
         <meta property="og:description" content={seoDescription} />
         <meta property="og:url" content={canonicalUrl} />
+        <meta property="og:image" content={heroImage} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
 
-        <meta name="twitter:card" content="summary" />
+        <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={`${category} News | Lensa Insignia`} />
         <meta name="twitter:description" content={seoDescription} />
+        <meta name="twitter:image" content={heroImage} />
+
+        <script type="application/ld+json">
+          {JSON.stringify(breadcrumbSchema)}
+        </script>
       </Helmet>
+
+      <Breadcrumb items={[{ label: `${category} News` }]} className="mb-6" />
+
       <div className="mb-8 border-b border-gray-200 pb-6">
         <span className="text-xs font-bold uppercase tracking-widest text-gray-400">Section</span>
         <h1 className="text-4xl font-black tracking-tight mt-1">{category}</h1>

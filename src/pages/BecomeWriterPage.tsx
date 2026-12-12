@@ -1,8 +1,10 @@
 // src/pages/BecomeWriterPage.tsx
 import React, { useState, useRef, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
+import { Helmet } from 'react-helmet-async';
 import { useAuth } from '../components/AuthProvider';
 import { supabase } from '../lib/supabase';
+import { getOrigin } from '../lib/ssrUtils';
 import { UploadCloud, CheckCircle, Clock, XCircle } from 'lucide-react';
 
 const PHONE_REGEX = /^(\+62|08)[0-9]{8,11}$/;
@@ -175,6 +177,27 @@ export default function BecomeWriterPage() {
 
   return (
     <main className="flex-1 bg-gray-50 py-12 px-4">
+      <Helmet>
+        <title>Become a Writer | Lensa Insignia</title>
+        <meta name="description" content="Apply to join the Lensa Insignia editorial team and publish your stories to millions of readers." />
+        <meta name="robots" content="index, follow, max-image-preview:large" />
+        <link rel="canonical" href={`${getOrigin()}/become-a-writer`} />
+
+        <meta property="og:site_name" content="Lensa Insignia" />
+        <meta property="og:title" content="Become a Writer | Lensa Insignia" />
+        <meta property="og:description" content="Apply to join the Lensa Insignia editorial team and publish your stories to millions of readers." />
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content={`${getOrigin()}/become-a-writer`} />
+        <meta property="og:image" content={`${getOrigin()}/og-default.png`} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="Become a Writer | Lensa Insignia" />
+        <meta name="twitter:description" content="Apply to join the Lensa Insignia editorial team and publish your stories to millions of readers." />
+        <meta name="twitter:image" content={`${getOrigin()}/og-default.png`} />
+      </Helmet>
+
       <div className="max-w-xl mx-auto">
         <div className="mb-8">
           <h1 className="text-3xl font-black tracking-tight">Become a Writer</h1>
@@ -302,7 +325,7 @@ export default function BecomeWriterPage() {
               </div>
               {/* URL fallback */}
               <input
-                type="url"
+                type="text"
                 placeholder="Or paste an image URL..."
                 className="mt-2 w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-black"
                 value={photoUrl.startsWith('data:') ? '' : photoUrl}

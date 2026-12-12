@@ -160,12 +160,12 @@ powershell -Command ^
   "$key = '!ANON_KEY!'; ^
   try { ^
     $body = '{"prefix":"","limit":1000}' | ConvertTo-Json; ^
-    $objects = Invoke-RestMethod -Uri 'http://127.0.0.1:54821/storage/v1/object/list/images' -Method POST -ContentType 'application/json' -Body $body -Headers @{Authorization='Bearer ' + $key; apikey=$key} -ErrorAction Stop; ^
+    $objects = Invoke-RestMethod -Uri 'http://127.0.0.1:54901/storage/v1/object/list/images' -Method POST -ContentType 'application/json' -Body $body -Headers @{Authorization='Bearer ' + $key; apikey=$key} -ErrorAction Stop; ^
     if (-not (Test-Path '%BUNDLE%\storage\api-files')) { New-Item -ItemType Directory -Path '%BUNDLE%\storage\api-files' | Out-Null }; ^
     $count = 0; ^
     foreach ($obj in $objects) { ^
       if ($obj.name) { ^
-        $url = 'http://127.0.0.1:54821/storage/v1/object/public/images/' + $obj.name; ^
+        $url = 'http://127.0.0.1:54901/storage/v1/object/public/images/' + $obj.name; ^
         Invoke-WebRequest -Uri $url -OutFile ('%BUNDLE%\storage\api-files\' + $obj.name) -UseBasicParsing -ErrorAction SilentlyContinue; ^
         $count++; ^
         Write-Host ('         [' + $count + '] ' + $obj.name); ^
@@ -248,7 +248,7 @@ echo echo [5/5] Restoring storage files ^(images^)...
 echo if exist "storage\api-files" ^(
 echo   echo   Enter your NEW Supabase anon key:
 echo   set /p ANON_KEY="   anon key: "
-echo   set SUPABASE_URL=http://127.0.0.1:54821
+echo   set SUPABASE_URL=http://127.0.0.1:54901
 echo   powershell -Command "$key='%%ANON_KEY%%'; Get-ChildItem 'storage\api-files' -File | ForEach-Object { $uri = $env:SUPABASE_URL + '/storage/v1/object/images/' + $_.Name; try { Invoke-RestMethod -Uri $uri -Method POST -InFile $_.FullName -ContentType 'application/octet-stream' -Headers @{Authorization='Bearer ' + $key; apikey=$key} -ErrorAction Stop | Out-Null; Write-Host ('  ✓ ' + $_.Name) } catch { Write-Host ('  ⚠ ' + $_.Name + ' failed') } }"
 echo   echo   ✓ Storage files restored
 echo ^) else echo   • No storage files to restore, skipping
@@ -281,7 +281,7 @@ echo "  ========================================"
 echo ""
 echo.
 DB_CONTAINER="supabase_db_lin"
-SUPABASE_URL="http://127.0.0.1:54821"
+SUPABASE_URL="http://127.0.0.1:54901"
 echo.
 echo "[1/5] Restoring auth users..."
 if [ -f "auth_users.sql" ]; then

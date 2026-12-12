@@ -7,6 +7,8 @@ import { useParams, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { FileText, ArrowLeft } from 'lucide-react';
 import { useArticles } from '../App';
+import { getOrigin } from '../lib/ssrUtils';
+import { Breadcrumb } from '../components/Breadcrumb';
 
 const AuthorPage = () => {
   const { name } = useParams<{ name: string }>();
@@ -34,6 +36,43 @@ const AuthorPage = () => {
   // Generate avatar URL using DiceBear
   const avatarUrl = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(decodedName)}&backgroundColor=1a1a1a&textColor=ffffff`;
 
+  const canonicalUrl = `${getOrigin()}/author/${encodeURIComponent(decodedName)}`;
+  const authorOgImage = authorArticles[0]?.imageUrl || avatarUrl || `${getOrigin()}/og-default.png`;
+
+  const profileSchema = {
+    "@context": "https://schema.org",
+    "@type": "ProfilePage",
+    "mainEntity": {
+      "@type": "Person",
+      "name": decodedName,
+      "jobTitle": authorRole,
+      "worksFor": {
+        "@type": "NewsMediaOrganization",
+        "name": "Lensa Insignia",
+        "url": getOrigin()
+      }
+    }
+  };
+
+  const breadcrumbSchema = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": getOrigin()
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": decodedName,
+        "item": canonicalUrl
+      }
+    ]
+  };
+
   if (loading) {
     return (
       <main className="flex-1 max-w-4xl mx-auto px-4 py-16 w-full">
@@ -49,12 +88,32 @@ const AuthorPage = () => {
   return (
     <main className="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-12 w-full">
       <Helmet>
-        <title>{decodedName} | Lensa Insignia</title>
-        <meta name="description" content={`Articles by ${decodedName} on Lensa Insignia.`} />
+        <title>{`${decodedName} | Lensa Insignia`}</title>
+        <meta name="description" content={`Read published articles and investigative reporting by ${decodedName} on Lensa Insignia.`} />
+        <link rel="canonical" href={canonicalUrl} />
+        <meta property="og:site_name" content="Lensa Insignia" />
         <meta property="og:title" content={`${decodedName} | Lensa Insignia`} />
         <meta property="og:description" content={`Read articles by ${decodedName}.`} />
         <meta property="og:type" content="profile" />
+        <meta property="og:url" content={canonicalUrl} />
+        <meta property="og:image" content={authorOgImage} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={`${decodedName} | Lensa Insignia`} />
+        <meta name="twitter:description" content={`Read articles by ${decodedName}.`} />
+        <meta name="twitter:image" content={authorOgImage} />
+
+        <script type="application/ld+json">
+          {JSON.stringify(profileSchema)}
+        </script>
+        <script type="application/ld+json">
+          {JSON.stringify(breadcrumbSchema)}
+        </script>
       </Helmet>
+
+      <Breadcrumb items={[{ label: decodedName }]} className="mb-6" />
 
       {/* Back link */}
       <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-ink-light hover:text-accent transition-colors mb-8">

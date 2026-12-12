@@ -33,9 +33,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [role, setRole] = useState<Role>("reader");
   const [quota, setQuota] = useState<number>(0);
-  // SSR stability: Always start with loading: false to ensure server and client initial render match.
+  // SSR stability: Always start with loading: true to ensure server and client initial render match.
   // The client-side useEffect will handle the actual session loading.
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const fetchProfile = async (uid: string) => {
     try {

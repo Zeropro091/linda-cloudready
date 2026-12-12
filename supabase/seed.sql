@@ -58,8 +58,8 @@ WHERE NOT EXISTS (SELECT 1 FROM auth.users WHERE email = 'poster@poster.com');
 
 -- Ensure the profile is poster
 INSERT INTO public.profiles (id, email, role, quota)
-VALUES ('00000000-0000-0000-0000-000000000003', 'poster@poster.com', 'poster', 5)
-ON CONFLICT (id) DO UPDATE SET role = 'poster', quota = 5;
+VALUES ('00000000-0000-0000-0000-000000000003', 'poster@poster.com', 'poster', 1)
+ON CONFLICT (id) DO UPDATE SET role = 'poster', quota = 1;
 
 -- Create a regular user if it doesn't exist
 -- Password is '123123'
@@ -79,8 +79,8 @@ WHERE NOT EXISTS (SELECT 1 FROM auth.users WHERE email = 'user@user.com');
 
 -- Ensure the profile is user
 INSERT INTO public.profiles (id, email, role, quota)
-VALUES ('00000000-0000-0000-0000-000000000004', 'user@user.com', 'user', 5)
-ON CONFLICT (id) DO UPDATE SET role = 'user', quota = 5;
+VALUES ('00000000-0000-0000-0000-000000000004', 'user@user.com', 'user', 1)
+ON CONFLICT (id) DO UPDATE SET role = 'user', quota = 1;
 
 -- Disable FK checks so seed order doesn't matter
 SET session_replication_role = 'replica';

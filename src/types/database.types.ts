@@ -396,3 +396,46 @@ export interface ArticleTag {
   /** Timestamp when the association was created. */
   created_at: Timestamp;
 }
+
+// ---------------------------------------------------------------------------
+// Sponsor
+// ---------------------------------------------------------------------------
+
+/**
+ * Represents a row in the public.ad_sponsors table.
+ */
+export interface Sponsor {
+  /** Primary key. Can be number (serial) or string depending on client mapping. */
+  id: string | number;
+
+  /** Row creation timestamp. */
+  created_at: Timestamp;
+
+  /** Row last-update timestamp. */
+  updated_at: Timestamp | null;
+
+  /** Sponsor name. Required. */
+  name: string;
+
+  /** URL to the sponsor's ad banner image. */
+  image_url: string;
+
+  /** Destination URL when the ad is clicked. */
+  target_url: string;
+
+  /** Whether the ad is currently active/approved. */
+  is_active: boolean;
+
+  /** Duration in seconds that the ad is displayed before cycling. */
+  duration_seconds: number;
+
+  /** Frequency check for the ad (e.g. show every Nth page load). */
+  frequency: number;
+
+  /** The user ID (UUID) of the admin/dev who created the record. */
+  created_by: string | null;
+
+  /** The size format of the ad (e.g. 'horizontal', 'vertical', 'native', 'anchor', 'fluid'). */
+  ad_format: 'horizontal' | 'vertical' | 'native' | 'anchor' | 'fluid';
+}
+

@@ -7,3 +7,8 @@ coverage/
 .env*
 !.env.example
 nul
+backups/
+
+# Local-only tooling (binaries, editor/agent config)
+tools/ngrok*
+.claude/launch.json

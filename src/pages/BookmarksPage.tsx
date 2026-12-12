@@ -59,6 +59,7 @@ const BookmarksPage = () => {
       <Helmet>
         <title>Saved Articles | Lensa Insignia</title>
         <meta name="description" content="Your saved articles on Lensa Insignia." />
+        <meta name="robots" content="noindex, nofollow" />
       </Helmet>
 
       <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-ink-light hover:text-accent transition-colors mb-8">

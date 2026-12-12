@@ -112,7 +112,7 @@ if exist "storage\api-files" (
     echo   (run 'supabase status' to get it)
     set /p ANON_KEY="   anon key: "
 
-    set SUPABASE_URL=http://127.0.0.1:54821
+    set SUPABASE_URL=http://127.0.0.1:54901
     powershell -Command ^
       "$key = $env:ANON_KEY; ^
       $url = $env:SUPABASE_URL; ^

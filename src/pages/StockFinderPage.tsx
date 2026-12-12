@@ -14,6 +14,7 @@ import {
   KeyRound, ArrowLeft, Loader2, Image, X, Copy, Check, Shield
 } from 'lucide-react';
 import styles from './StockFinderPage.module.css';
+import { getOrigin } from '../lib/ssrUtils';
 
 // ── Types ──
 interface PhotoConcept {
@@ -182,12 +183,52 @@ const StockFinderPage: React.FC = () => {
 
   const isAuthenticated = !!apiKey && !!keyValidation?.valid;
 
+  const canonicalUrl = `${getOrigin()}/tools/stockfinder`;
+  const stockFinderOgImage = `${getOrigin()}/og-default.png`;
+
+  const breadcrumbSchema = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": getOrigin()
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "StockFinder AI",
+        "item": canonicalUrl
+      }
+    ]
+  };
+
   return (
     <div className={styles.stockfinderRoot}>
       <Helmet>
         <title>StockFinder AI — Smart Stock Photo Discovery | Lensa Insignia</title>
         <meta name="description" content="Paste any article URL and let AI suggest the perfect stock photos. Get targeted search queries for Unsplash, Pexels, and Pixabay instantly." />
+        <meta name="robots" content="index, follow, max-image-preview:large" />
+        <link rel="canonical" href={canonicalUrl} />
+        <meta property="og:site_name" content="Lensa Insignia" />
+        <meta property="og:title" content="StockFinder AI — Smart Stock Photo Discovery" />
+        <meta property="og:description" content="Paste any article URL and let AI suggest the perfect stock photos instantly." />
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content={canonicalUrl} />
+        <meta property="og:image" content={stockFinderOgImage} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="StockFinder AI — Smart Stock Photo Discovery" />
+        <meta name="twitter:description" content="Paste any article URL and let AI suggest the perfect stock photos instantly." />
+        <meta name="twitter:image" content={stockFinderOgImage} />
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+        <script type="application/ld+json">
+          {JSON.stringify(breadcrumbSchema)}
+        </script>
       </Helmet>
 
       {/* Animated Background */}

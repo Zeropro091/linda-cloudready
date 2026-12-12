@@ -2,11 +2,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabase, handleSupabaseError, OperationType } from '../lib/supabase';
 import { useArticles } from '../App';
-import { LogOut, Plus, Edit2, Trash2, Archive, CheckCircle, Database, X, UploadCloud, Mail, Sparkles, ShieldAlert, ExternalLink, Eye, EyeOff, Inbox, Clock, XCircle, UserCheck, MessageCircle, CreditCard, Search, Phone, MapPin, BarChart3, TrendingUp, DollarSign, ArrowUpRight, ArrowDownRight, Filter } from 'lucide-react';
+import { LogOut, Plus, Edit2, Trash2, Archive, CheckCircle, Database, X, UploadCloud, Mail, Sparkles, ShieldAlert, ExternalLink, Eye, EyeOff, Inbox, Clock, XCircle, UserCheck, MessageCircle, CreditCard, Search, Phone, MapPin, BarChart3, TrendingUp, DollarSign, ArrowUpRight, ArrowDownRight, Filter, Download, Calendar, FileText } from 'lucide-react';
 import MDEditor from '@uiw/react-md-editor';
 import { useAuth } from '../components/AuthProvider';
 import DailyGeneratorTab from '../components/DailyGeneratorTab';
+import AdManagementTab from '../components/AdManagementTab';
 import ImageEditorModal from '../components/ImageEditorModal';
+import SocialPostGenerator from '../components/SocialPostGenerator';
 
 // --- Category name → UUID mapping (matches seed.sql fixed UUIDs) ---
 const CATEGORY_UUID_MAP: Record<string, string> = {
@@ -87,7 +89,7 @@ export default function AdminDashboard() {
   const [password, setPassword] = useState('');
   const [isRegistering, setIsRegistering] = useState(false);
   const [registerRole, setRegisterRole] = useState<'user' | 'poster'>('user');
-  const [activeTab, setActiveTab] = useState<'articles' | 'users' | 'ads' | 'daily' | 'sfkeys' | 'inbox' | 'analytics'>('articles');
+  const [activeTab, setActiveTab] = useState<'articles' | 'users' | 'ads' | 'daily' | 'sfkeys' | 'inbox' | 'analytics' | 'social-post' | 'backups'>('articles');
   const [profiles, setProfiles] = useState<any[]>([]);
 
   // Inbox state
@@ -128,7 +130,7 @@ export default function AdminDashboard() {
   const approveWriter = async (profileId: string) => {
     try {
       const { error } = await supabase.from('profiles').update({
-        role: 'poster', writer_status: 'approved', reviewed_by: user?.id, reviewed_at: new Date().toISOString(), quota: 5,
+        role: 'poster', writer_status: 'approved', reviewed_by: user?.id, reviewed_at: new Date().toISOString(), quota: 1,
       }).eq('id', profileId);
       if (error) throw error;
       fetchInbox();
@@ -469,17 +471,19 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleTextareaDrop = async (e: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleTextareaDrop = async (e: React.DragEvent<any>) => {
     const files = (Array.from(e.dataTransfer.files) as File[]).filter(file => file.type.startsWith('image/'));
+    const target = e.target as any;
+    const textarea = target instanceof HTMLTextAreaElement ? target : (typeof document !== 'undefined' ? document.querySelector('.w-md-editor-text-input') as HTMLTextAreaElement : null);
+
     if (files.length > 0) {
       e.preventDefault();
       try {
-        const textarea = e.currentTarget;
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
+        const start = textarea ? textarea.selectionStart : 0;
+        const end = textarea ? textarea.selectionEnd : 0;
         
         const uploadPlaceholder = `\n\n![Uploading images...]()\n\n`;
-        const text = textarea.value;
+        const text = textarea ? textarea.value : (editingArticle.contentStr || '');
         const before = text.substring(0, start);
         const after = text.substring(end);
         
@@ -523,10 +527,9 @@ export default function AdminDashboard() {
       const img = JSON.parse(galleryData);
       const markdown = `\n\n![${img.name}](${img.url})\n\n`;
       
-      const textarea = e.currentTarget;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const text = textarea.value;
+      const start = textarea ? textarea.selectionStart : (editingArticle.contentStr || '').length;
+      const end = textarea ? textarea.selectionEnd : (editingArticle.contentStr || '').length;
+      const text = textarea ? textarea.value : (editingArticle.contentStr || '');
       const before = text.substring(0, start);
       const after = text.substring(end);
       
@@ -535,10 +538,12 @@ export default function AdminDashboard() {
         contentStr: before + markdown + after
       }));
       
-      setTimeout(() => {
-        textarea.focus();
-        textarea.setSelectionRange(start + markdown.length, start + markdown.length);
-      }, 50);
+      if (textarea) {
+        setTimeout(() => {
+          textarea.focus();
+          textarea.setSelectionRange(start + markdown.length, start + markdown.length);
+        }, 50);
+      }
     }
   };
 
@@ -1073,6 +1078,14 @@ export default function AdminDashboard() {
               🗞️ Daily Generator
             </button>
           )}
+          {role === 'dev' && (
+            <button 
+              className={`pb-2 px-2 font-bold ${activeTab === 'backups' ? 'border-b-2 border-black text-black' : 'text-gray-400'}`}
+              onClick={() => setActiveTab('backups')}
+            >
+              💾 Backups
+            </button>
+          )}
           {(role === 'admin' || role === 'dev') && (
             <button 
               className={`pb-2 px-2 font-bold ${activeTab === 'sfkeys' ? 'border-b-2 border-black text-black' : 'text-gray-400'}`}
@@ -1100,6 +1113,14 @@ export default function AdminDashboard() {
               onClick={() => setActiveTab('analytics')}
             >
               📊 Analytics
+            </button>
+          )}
+          {(role === 'admin' || role === 'dev' || role === 'poster') && (
+            <button 
+              className={`pb-2 px-2 font-bold ${activeTab === 'social-post' ? 'border-b-2 border-black text-black' : 'text-gray-400'}`}
+              onClick={() => setActiveTab('social-post')}
+            >
+              📱 Post Creator
             </button>
           )}
         </div>
@@ -1340,6 +1361,9 @@ export default function AdminDashboard() {
         ) : activeTab === 'sfkeys' ? (
           /* StockFinder API Keys Management */
           <StockFinderKeysTab />
+        ) : activeTab === 'backups' ? (
+          /* Backup Management Tab — dev only */
+          <BackupManagementTab />
         ) : activeTab === 'inbox' ? (
           /* ══════ INBOX TAB ══════ */
           <div className="space-y-8">
@@ -1581,6 +1605,8 @@ export default function AdminDashboard() {
         ) : activeTab === 'analytics' ? (
           /* ══════ ANALYTICS TAB ══════ */
           <AnalyticsTab />
+        ) : activeTab === 'social-post' ? (
+          <SocialPostGenerator />
         ) : null}
       </div>
       
@@ -1793,18 +1819,20 @@ export default function AdminDashboard() {
                       </div>
                     </div>
                   ) : (
-                    <div
-                      onClick={() => fileInputRef.current?.click()}
-                      onDragOver={(e) => { e.preventDefault(); setIsDraggingImage(true); }}
-                      onDragLeave={() => setIsDraggingImage(false)}
-                      onDrop={(e) => { e.preventDefault(); setIsDraggingImage(false); const f = e.dataTransfer.files?.[0]; if (f && f.type.startsWith('image/')) handleImageUpload(f); }}
-                      className="flex flex-col items-center justify-center gap-1.5 rounded-lg"
-                      style={{ height: 110, border: `1.5px dashed ${isDraggingImage ? '#1D9E75' : '#d1d5db'}`, background: isDraggingImage ? '#E1F5EE' : '#fff', cursor: 'pointer', color: '#9ca3af', fontSize: 12, transition: 'all 0.15s' }}
-                    >
-                      {isUploadingImage ? <><UploadCloud size={20} className="animate-bounce" /> Uploading...</> : <><UploadCloud size={20} /><span>Upload image</span></>}
-                    </div>
+                    <>
+                      <div
+                        onClick={() => fileInputRef.current?.click()}
+                        onDragOver={(e) => { e.preventDefault(); setIsDraggingImage(true); }}
+                        onDragLeave={() => setIsDraggingImage(false)}
+                        onDrop={(e) => { e.preventDefault(); setIsDraggingImage(false); const f = e.dataTransfer.files?.[0]; if (f && f.type.startsWith('image/')) handleImageUpload(f); }}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-lg"
+                        style={{ height: 110, border: `1.5px dashed ${isDraggingImage ? '#1D9E75' : '#d1d5db'}`, background: isDraggingImage ? '#E1F5EE' : '#fff', cursor: 'pointer', color: '#9ca3af', fontSize: 12, transition: 'all 0.15s' }}
+                      >
+                        {isUploadingImage ? <><UploadCloud size={20} className="animate-bounce" /> Uploading...</> : <><UploadCloud size={20} /><span>Upload image</span></>}
+                      </div>
+                      <input type="text" placeholder="or paste URL..." value={editingArticle.imageUrl || ''} onChange={e => setEditingArticle({ ...editingArticle, imageUrl: e.target.value })} style={{ width: '100%', marginTop: 6, padding: '5px 8px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12, outline: 'none', background: '#fff', color: '#374151' }} />
+                    </>
                   )}
-                  <input type="url" placeholder="or paste URL..." value={editingArticle.imageUrl || ''} onChange={e => setEditingArticle({ ...editingArticle, imageUrl: e.target.value })} style={{ width: '100%', marginTop: 6, padding: '5px 8px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12, outline: 'none', background: '#fff', color: '#374151' }} />
                   <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImageUpload(f); }} />
                   <input type="file" ref={galleryInputRef} className="hidden" accept="image/*" multiple onChange={(e: React.ChangeEvent<HTMLInputElement>) => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) handleBatchGalleryUpload(files); }} />
                 </div>
@@ -2226,556 +2254,265 @@ function StockFinderKeysTab() {
 }
 
 // ---------------------------------------------------------------------------
-// Ad Management Tab — dev only
+// Backup Management Tab — dev only
 // ---------------------------------------------------------------------------
-function AdManagementTab() {
-  const { user, role } = useAuth();
-  const [sponsors, setSponsors] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    name: '',
-    image_url: '',
-    target_url: '',
-    duration_seconds: 10,
-    frequency: 1,
-    is_active: false,
-    ad_format: 'horizontal' as string,
-  });
+function BackupManagementTab() {
+  const [backups, setBackups] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [backingUp, setBackingUp] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'info' | 'success' | 'error' } | null>(null);
 
-  const AD_FORMATS = [
-    { value: 'horizontal', label: 'Leaderboard', size: '728 × 90 px', w: 728, h: 90, shape: 'wide' },
-    { value: 'vertical', label: 'Medium Rectangle', size: '300 × 250 px', w: 300, h: 250, shape: 'box' },
-    { value: 'native', label: 'In-Feed Native Card', size: '250 × 200 px', w: 250, h: 200, shape: 'box' },
-    { value: 'anchor', label: 'Mobile Anchor Banner', size: '320 × 50 px', w: 320, h: 50, shape: 'wide' },
-    { value: 'fluid', label: 'Fluid Full-Width', size: '100% × 150 px', w: 970, h: 150, shape: 'wide' },
-  ] as const;
-  const [isUploadingSponsorImage, setIsUploadingSponsorImage] = useState(false);
-  const [isDraggingSponsorImage, setIsDraggingSponsorImage] = useState(false);
-  const sponsorImageInputRef = useRef<HTMLInputElement>(null);
-
-  const fetchSponsors = async () => {
+  const fetchBackups = async () => {
     try {
-      setLoading(true);
-      const { data, error } = await supabase
-        .from('ad_sponsors')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      setSponsors(data || []);
-    } catch (e: any) {
-      console.error('Error fetching ad sponsors', e);
+      const res = await fetch('/api/backup/list');
+      const data = await res.json();
+      setBackups(data.backups || []);
+    } catch (err) {
+      console.error('Failed to fetch backups:', err);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (role === 'dev') fetchSponsors();
-  }, [role]);
+    fetchBackups();
+  }, []);
 
-  const resetForm = () => {
-    setForm({ name: '', image_url: '', target_url: '', duration_seconds: 10, frequency: 1, is_active: false, ad_format: 'horizontal' });
-    setEditingId(null);
-    setShowForm(false);
-  };
-
-  const openEdit = (sp: any) => {
-    setForm({
-      name: sp.name || '',
-      image_url: sp.image_url || '',
-      target_url: sp.target_url || '',
-      duration_seconds: sp.duration_seconds ?? 10,
-      frequency: sp.frequency ?? 1,
-      is_active: sp.is_active ?? false,
-      ad_format: sp.ad_format || 'horizontal',
-    });
-    setEditingId(sp.id);
-    setShowForm(true);
-  };
-
-  const handleSaveSponsor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.name.trim()) {
-      alert('Sponsor name is required.');
-      return;
-    }
+  const handleBackup = async () => {
+    setBackingUp(true);
+    setStatusMessage({ text: 'Triggering database backup dump (pg_dump)...', type: 'info' });
     try {
-      setLoading(true);
-      const payload = {
-        name: form.name.trim(),
-        image_url: form.image_url || '',
-        target_url: form.target_url || '',
-        duration_seconds: form.duration_seconds,
-        frequency: form.frequency,
-        is_active: form.is_active,
-        ad_format: form.ad_format,
-        created_by: user?.id,
-      };
-
-      if (editingId) {
-        const { error } = await supabase
-          .from('ad_sponsors')
-          .update({ ...payload, updated_at: new Date().toISOString() })
-          .eq('id', editingId);
-        if (error) throw error;
+      const res = await fetch('/api/backup/trigger', { method: 'POST' });
+      const data = await res.json();
+      if (data.success) {
+        setStatusMessage({ text: `Backup completed successfully: ${data.filename} (${formatBytes(data.size)})`, type: 'success' });
+        fetchBackups();
       } else {
-        const { error } = await supabase
-          .from('ad_sponsors')
-          .insert(payload);
-        if (error) throw error;
+        setStatusMessage({ text: `Backup failed: ${data.error || 'Unknown error'}`, type: 'error' });
       }
-
-      resetForm();
-      fetchSponsors();
-    } catch (e: any) {
-      console.error('Error saving sponsor', e);
-      alert(`Failed to save sponsor: ${e.message}`);
+    } catch (err: any) {
+      setStatusMessage({ text: `Backup failed: ${err.message}`, type: 'error' });
     } finally {
-      setLoading(false);
+      setBackingUp(false);
     }
   };
 
-  const handleToggleActive = async (sp: any) => {
-    try {
-      const { error } = await supabase
-        .from('ad_sponsors')
-        .update({ is_active: !sp.is_active, updated_at: new Date().toISOString() })
-        .eq('id', sp.id);
-      if (error) throw error;
-      fetchSponsors();
-    } catch (e: any) {
-      console.error('Error toggling sponsor', e);
-    }
+  const formatBytes = (bytes: number, decimals = 2) => {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const dm = decimals < 0 ? 0 : decimals;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
   };
 
-  /** Upload a sponsor image to storage and return the public URL */
-  const uploadSponsorImage = async (file: File): Promise<string> => {
-    const ext = file.name.split('.').pop() ?? 'jpg';
-    const path = `sponsors/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-
-    try {
-      const { data, error } = await supabase.storage.from('images').upload(path, file, {
-        cacheControl: '3600',
-        upsert: false,
-      });
-      if (error) throw error;
-      const { data: urlData } = supabase.storage.from('images').getPublicUrl(data.path);
-      try {
-        const u = new URL(urlData.publicUrl);
-        return u.pathname;
-      } catch {
-        return urlData.publicUrl;
-      }
-    } catch (storageError) {
-      console.warn('[Sponsor Image] Storage unavailable, falling back to base64:', storageError);
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(new Error('Failed to read image file as base64'));
-        reader.readAsDataURL(file);
-      });
-    }
+  const formatDate = (dateString: string) => {
+    const d = new Date(dateString);
+    return d.toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
   };
 
-  const handleSponsorImageFile = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      alert('Please select an image file (JPEG, PNG, WebP, GIF, AVIF, or SVG).');
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      alert(`Image is too large (${(file.size / 1024 / 1024).toFixed(1)}MB). Maximum allowed is 10MB.`);
-      return;
-    }
-    try {
-      setIsUploadingSponsorImage(true);
-      const url = await uploadSponsorImage(file);
-      setForm(prev => ({ ...prev, image_url: url }));
-    } catch (e: any) {
-      console.error('Error uploading sponsor image', e);
-      alert(`Failed to upload image: ${e.message}`);
-    } finally {
-      setIsUploadingSponsorImage(false);
-      setIsDraggingSponsorImage(false);
-    }
-  };
-
-  const handleDeleteSponsor = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this sponsor? This cannot be undone.')) return;
-    try {
-      const { error } = await supabase
-        .from('ad_sponsors')
-        .delete()
-        .eq('id', id);
-      if (error) throw error;
-      fetchSponsors();
-    } catch (e: any) {
-      console.error('Error deleting sponsor', e);
-      alert(`Failed to delete sponsor: ${e.message}`);
-    }
-  };
+  const totalSize = backups.reduce((acc, curr) => acc + (curr.size || 0), 0);
+  const latestBackup = backups.length > 0 ? backups[0] : null;
 
   return (
-    <div>
-      <div className="flex justify-between items-center mb-4">
+    <div className="animate-fade-in space-y-6">
+      <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-bold">Ad Sponsor Management</h2>
-          <p className="text-xs text-gray-500 mt-1">
-            Manage approved sponsors. Only active sponsors with is_active ✓ will appear on the public site.
-            Set duration (seconds) and frequency (every Nth page load) per sponsor.
-          </p>
+          <h2 className="text-xl font-black text-gray-900 flex items-center gap-2">
+            <Database size={24} className="text-indigo-650" />
+            Database Backup Control
+          </h2>
+          <p className="text-sm text-gray-500">Manage, trigger, and download manual SQL backups of your Supabase database.</p>
         </div>
-        <button
-          onClick={() => { resetForm(); setShowForm(true); }}
-          className="flex items-center space-x-2 bg-black text-white hover:bg-gray-800 px-4 py-2 rounded text-sm transition cursor-pointer border-0"
-        >
-          <Plus size={16} />
-          <span>Add Sponsor</span>
-        </button>
       </div>
 
-      {/* Add / Edit Form */}
-      {showForm && (
-        <div className="mb-6 p-4 border border-gray-300 rounded-lg bg-gray-50">
-          <h3 className="font-bold text-sm mb-3">{editingId ? 'Edit Sponsor' : 'New Sponsor'}</h3>
-          <form onSubmit={handleSaveSponsor} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Sponsor Name *</label>
-              <input
-                required
-                type="text"
-                className="w-full border p-2 rounded text-sm"
-                placeholder="ACME Corp"
-                value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
-              />
-            </div>
-
-            {/* Ad Format Selector */}
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Ad Format *</label>
-              <div className="flex flex-col gap-2">
-                {AD_FORMATS.map(fmt => (
-                  <label
-                    key={fmt.value}
-                    className={`flex items-center gap-3 p-2.5 rounded-lg border-2 cursor-pointer transition-all ${
-                      form.ad_format === fmt.value
-                        ? 'border-blue-500 bg-blue-50'
-                        : 'border-gray-200 bg-white hover:border-gray-300'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="ad_format"
-                      value={fmt.value}
-                      checked={form.ad_format === fmt.value}
-                      onChange={() => setForm({ ...form, ad_format: fmt.value as any })}
-                      className="w-3.5 h-3.5"
-                    />
-                    <div className="flex-1">
-                      <div className="text-xs font-bold text-gray-800">{fmt.label}</div>
-                      <div className="text-[10px] text-gray-500">{fmt.size}</div>
-                    </div>
-                    {/* Mini preview shape */}
-                    <div
-                      className="rounded border border-gray-300 bg-gray-100 flex items-center justify-center"
-                      style={{
-                        width: fmt.shape === 'wide' ? 64 : 36,
-                        height: fmt.shape === 'wide' ? (fmt.value === 'anchor' ? 6 : fmt.value === 'fluid' ? 12 : 8) : 30,
-                        fontSize: 7,
-                        color: '#9ca3af',
-                      }}
-                    >
-                      {fmt.shape === 'wide' ? '━━━' : '▮'}
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="md:col-span-2 lg:col-span-1">
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Sponsor Image
-                <span className="text-[10px] font-normal text-gray-400 ml-1">
-                  ({AD_FORMATS.find(f => f.value === form.ad_format)?.size})
-                </span>
-              </label>
-              
-              {/* Upload drop zone */}
-              {(() => {
-                const fmt = AD_FORMATS.find(f => f.value === form.ad_format);
-                const previewH = fmt ? Math.min(Math.round(fmt.h * 0.6), 180) : 100;
-                const previewMaxW = fmt && fmt.shape === 'box' ? 220 : '100%';
-                return form.image_url && !isUploadingSponsorImage ? (
-                <div className="relative border border-gray-200 rounded-lg overflow-hidden bg-white group" style={{ height: previewH, maxWidth: previewMaxW }}>
-                  <img
-                    src={form.image_url}
-                    alt="Sponsor banner preview"
-                    className="w-full h-full object-contain bg-gray-50"
-                    onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                  />
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100">
-                    <button
-                      type="button"
-                      onClick={() => sponsorImageInputRef.current?.click()}
-                      className="bg-white text-gray-800 px-2.5 py-1 rounded text-[10px] font-bold shadow-md hover:bg-gray-100 transition-colors border-0 cursor-pointer"
-                    >
-                      Change
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setForm(prev => ({ ...prev, image_url: '' }))}
-                      className="bg-red-500 text-white px-2.5 py-1 rounded text-[10px] font-bold shadow-md hover:bg-red-600 transition-colors border-0 cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className={`border-2 border-dashed rounded-lg flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${
-                    isDraggingSponsorImage
-                      ? 'border-green-500 bg-green-50'
-                      : 'border-gray-300 hover:border-gray-400 bg-white'
-                  }`}
-                  onDragOver={(e) => { e.preventDefault(); setIsDraggingSponsorImage(true); }}
-                  onDragLeave={(e) => { e.preventDefault(); setIsDraggingSponsorImage(false); }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setIsDraggingSponsorImage(false);
-                    const file = e.dataTransfer.files?.[0];
-                    if (file) handleSponsorImageFile(file);
-                  }}
-                  onClick={() => sponsorImageInputRef.current?.click()}
-                  style={{ height: previewH, maxWidth: previewMaxW }}
-                >
-                  <input
-                    type="file"
-                    ref={sponsorImageInputRef}
-                    className="hidden"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleSponsorImageFile(file);
-                    }}
-                  />
-                  {isUploadingSponsorImage ? (
-                    <div className="flex items-center gap-1.5 text-green-600 text-xs font-semibold">
-                      <UploadCloud size={16} className="animate-bounce" />
-                      Uploading...
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center gap-1 px-2">
-                      <UploadCloud size={20} className="text-gray-400" />
-                      <span className="text-[10px] text-gray-500 leading-tight">
-                        Drop image or <span className="text-blue-600 font-semibold">browse</span>
-                      </span>
-                      {form.image_url && (
-                        <span className="text-[9px] text-green-600 font-medium">URL set ✓</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-              })()}
-              {/* Show the URL value underneath for reference */}
-              {form.image_url && (
-                <input
-                  type="url"
-                  className="w-full border p-1.5 rounded text-[10px] mt-1 text-gray-500"
-                  placeholder="https://..."
-                  value={form.image_url}
-                  onChange={e => setForm({ ...form, image_url: e.target.value })}
-                />
-              )}
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Target URL (click-through)</label>
-              <input
-                type="url"
-                className="w-full border p-2 rounded text-sm"
-                placeholder="https://example.com"
-                value={form.target_url}
-                onChange={e => setForm({ ...form, target_url: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Duration (seconds)</label>
-              <input
-                type="number"
-                min={3}
-                max={120}
-                className="w-full border p-2 rounded text-sm"
-                value={form.duration_seconds}
-                onChange={e => setForm({ ...form, duration_seconds: parseInt(e.target.value) || 10 })}
-              />
-              <span className="text-[10px] text-gray-400">How long this ad shows before rotating (3–120s)</span>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Frequency (every N page loads)</label>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                className="w-full border p-2 rounded text-sm"
-                value={form.frequency}
-                onChange={e => setForm({ ...form, frequency: parseInt(e.target.value) || 1 })}
-              />
-              <span className="text-[10px] text-gray-400">1 = show on every page load, 5 = show every 5th load</span>
-            </div>
-            <div className="flex items-end gap-3">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.is_active}
-                  onChange={e => setForm({ ...form, is_active: e.target.checked })}
-                  className="w-4 h-4"
-                />
-                <span className="text-xs font-semibold text-gray-600">Active (approved)</span>
-              </label>
-            </div>
-            <div className="flex items-end gap-2 md:col-span-2 lg:col-span-3">
-              <button
-                type="submit"
-                disabled={loading}
-                className="px-4 py-2 bg-blue-600 text-white rounded text-sm font-bold hover:bg-blue-700 transition disabled:bg-blue-300 border-0 cursor-pointer"
-              >
-                {loading ? 'Saving...' : editingId ? 'Update Sponsor' : 'Create Sponsor'}
-              </button>
-              <button
-                type="button"
-                onClick={resetForm}
-                className="px-4 py-2 border rounded text-sm hover:bg-gray-100 transition cursor-pointer bg-white"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
+      {/* Stats row */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white border border-gray-200 rounded-xl p-4 flex items-center justify-between shadow-sm">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Total Backups</span>
+            <div className="text-2xl font-black text-gray-900">{backups.length} / 30</div>
+          </div>
+          <div className="p-3 rounded-lg bg-indigo-50 text-indigo-650">
+            <FileText size={20} />
+          </div>
         </div>
-      )}
 
-      {/* Sponsor list */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-gray-50 border-b">
-              <th className="p-3 text-sm font-semibold">Sponsor</th>
-              <th className="p-3 text-sm font-semibold">Format</th>
-              <th className="p-3 text-sm font-semibold">Status</th>
-              <th className="p-3 text-sm font-semibold">Duration</th>
-              <th className="p-3 text-sm font-semibold">Frequency</th>
-              <th className="p-3 text-sm font-semibold">Target URL</th>
-              <th className="p-3 text-sm font-semibold text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sponsors.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="p-8 text-center text-gray-500 font-medium">
-                  No sponsors yet. Click "Add Sponsor" to create one.
-                </td>
-              </tr>
-            ) : (
-              sponsors.map(sp => (
-                <tr key={sp.id} className="border-b hover:bg-gray-50">
-                  <td className="p-3">
-                    <div className="flex items-center gap-3">
-                      {sp.image_url ? (
-                        <img
-                          src={sp.image_url}
-                          alt={sp.name}
-                          className="w-10 h-10 object-contain rounded border bg-white"
-                          onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                        />
-                      ) : (
-                        <div className="w-10 h-10 bg-gray-200 rounded flex items-center justify-center text-xs text-gray-400 font-bold">
-                          {sp.name.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="font-bold text-sm">{sp.name}</div>
-                    </div>
-                  </td>
-                  <td className="p-3">
-                    {(() => {
-                      const badges: Record<string, { cls: string; label: string }> = {
-                        horizontal: { cls: 'bg-sky-100 text-sky-700', label: '━ 728×90' },
-                        vertical: { cls: 'bg-purple-100 text-purple-700', label: '▮ 300×250' },
-                        native: { cls: 'bg-amber-100 text-amber-700', label: '◧ 250×200' },
-                        anchor: { cls: 'bg-emerald-100 text-emerald-700', label: '▬ 320×50' },
-                        fluid: { cls: 'bg-rose-100 text-rose-700', label: '▭ Fluid' },
-                      };
-                      const b = badges[sp.ad_format] || badges.horizontal;
-                      return (
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${b.cls}`}>
-                          {b.label}
-                        </span>
-                      );
-                    })()}
-                  </td>
-                  <td className="p-3">
-                    <button
-                      onClick={() => handleToggleActive(sp)}
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold transition border-0 cursor-pointer ${
-                        sp.is_active
-                          ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                          : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
-                      }`}
-                    >
-                      {sp.is_active ? <Eye size={12} /> : <EyeOff size={12} />}
-                      {sp.is_active ? 'Active' : 'Inactive'}
-                    </button>
-                  </td>
-                  <td className="p-3 text-sm">
-                    <span className="font-mono font-bold">{sp.duration_seconds ?? 10}s</span>
-                    <span className="text-xs text-gray-400 ml-1">per ad</span>
-                  </td>
-                  <td className="p-3 text-sm">
-                    <span className="font-mono font-bold">1:{sp.frequency ?? 1}</span>
-                    <span className="text-xs text-gray-400 ml-1">pages</span>
-                  </td>
-                  <td className="p-3 text-sm max-w-[200px] truncate">
-                    {sp.target_url ? (
-                      <a
-                        href={sp.target_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-blue-600 hover:underline flex items-center gap-1 text-xs"
-                      >
-                        {sp.target_url}
-                        <ExternalLink size={10} />
-                      </a>
-                    ) : (
-                      <span className="text-gray-400">—</span>
-                    )}
-                  </td>
-                  <td className="p-3 text-right">
-                    <div className="flex justify-end space-x-2">
-                      <button
-                        onClick={() => openEdit(sp)}
-                        className="p-1.5 bg-blue-100 text-blue-600 rounded hover:bg-blue-200 cursor-pointer border-0"
-                        title="Edit sponsor"
-                      >
-                        <Edit2 size={16} />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteSponsor(sp.id)}
-                        className="p-1.5 bg-red-100 text-red-650 rounded hover:bg-red-200 cursor-pointer border-0"
-                        title="Delete sponsor"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </td>
+        <div className="bg-white border border-gray-200 rounded-xl p-4 flex items-center justify-between shadow-sm">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Latest Backup</span>
+            <div className="text-sm font-bold text-gray-950 mt-1">
+              {latestBackup ? formatDate(latestBackup.createdAt) : 'Never'}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg bg-emerald-50 text-emerald-600">
+            <Clock size={20} />
+          </div>
+        </div>
+
+        <div className="bg-white border border-gray-200 rounded-xl p-4 flex items-center justify-between shadow-sm">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Disk Used (Backups)</span>
+            <div className="text-2xl font-black text-gray-900">{formatBytes(totalSize)}</div>
+          </div>
+          <div className="p-3 rounded-lg bg-amber-50 text-amber-655 font-bold">
+            <Database size={20} />
+          </div>
+        </div>
+      </div>
+
+      {/* Main trigger card with fancy gradient */}
+      <div className="bg-gradient-to-r from-indigo-900 via-purple-900 to-slate-900 rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
+        {/* Subtle background circles */}
+        <div className="absolute top-0 right-0 w-96 h-96 bg-white/5 rounded-full -mr-20 -mt-20 pointer-events-none" />
+        <div className="absolute bottom-0 left-0 w-64 h-64 bg-white/5 rounded-full -ml-16 -mb-16 pointer-events-none" />
+
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="max-w-xl">
+            <span className="bg-indigo-500/30 text-indigo-200 text-[10px] font-extrabold tracking-widest uppercase px-2.5 py-1 rounded-full border border-indigo-500/20">
+              Manual System Actions
+            </span>
+            <h3 className="text-xl font-bold mt-3 mb-2">Trigger Live Database Backup</h3>
+            <p className="text-sm text-indigo-100/80 leading-relaxed">
+              Click below to initiate an immediate SQL backup of the local PostgreSQL container. 
+              The backup process captures all schemas, roles, tables, and contents. Files are kept locally on the server up to a maximum of 30 files, after which the oldest backups are pruned.
+            </p>
+          </div>
+          <div className="flex-shrink-0">
+            <button
+              onClick={handleBackup}
+              disabled={backingUp}
+              className={`w-full md:w-auto flex items-center justify-center gap-2 px-6 py-4 rounded-xl font-bold shadow-lg transition-all border-0 cursor-pointer ${
+                backingUp 
+                  ? 'bg-indigo-850 text-indigo-300 cursor-not-allowed' 
+                  : 'bg-white text-indigo-950 hover:bg-indigo-50 hover:scale-[1.02] active:scale-[0.98]'
+              }`}
+            >
+              {backingUp ? (
+                <>
+                  <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-indigo-350" />
+                  <span>Backing up...</span>
+                </>
+              ) : (
+                <>
+                  <Database size={18} />
+                  <span>Backup Now</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Status log console inside the card */}
+        {statusMessage && (
+          <div className={`mt-6 p-4 rounded-xl border text-sm flex items-start gap-3 relative z-10 transition-all ${
+            statusMessage.type === 'success' 
+              ? 'bg-emerald-950/80 border-emerald-500/30 text-emerald-200' 
+              : statusMessage.type === 'error' 
+                ? 'bg-rose-950/80 border-rose-500/30 text-rose-200' 
+                : 'bg-indigo-950/80 border-indigo-500/30 text-indigo-200'
+          }`}>
+            {statusMessage.type === 'success' && <CheckCircle size={18} className="text-emerald-400 mt-0.5" />}
+            {statusMessage.type === 'error' && <XCircle size={18} className="text-rose-400 mt-0.5" />}
+            {statusMessage.type === 'info' && <div className="animate-spin rounded-full h-4.5 w-4.5 border-t-2 border-b-2 border-indigo-400 mt-0.5" />}
+            <div>
+              <span className="font-bold block mb-0.5">
+                {statusMessage.type === 'success' ? 'Backup Completed' : statusMessage.type === 'error' ? 'Backup Failed' : 'In Progress'}
+              </span>
+              <span className="font-mono text-xs opacity-90">{statusMessage.text}</span>
+            </div>
+            <button 
+              onClick={() => setStatusMessage(null)}
+              className="ml-auto bg-transparent border-0 text-white/50 hover:text-white cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Backup list table */}
+      <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+        <div className="p-5 border-b border-gray-150 flex items-center justify-between">
+          <h3 className="font-bold text-gray-900">Stored Backups History</h3>
+          <button 
+            onClick={fetchBackups} 
+            className="text-xs font-bold text-indigo-650 hover:text-indigo-805 bg-transparent border-0 cursor-pointer"
+          >
+            Refresh List
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="text-center py-12 text-gray-400">
+            <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-gray-400 mx-auto mb-2" />
+            Loading backups...
+          </div>
+        ) : backups.length === 0 ? (
+          <div className="text-center py-12 text-gray-400 flex flex-col items-center justify-center gap-2">
+            <Database size={48} className="text-gray-300 stroke-[1.5]" />
+            <p className="font-medium text-gray-500">No backups found in backups folder.</p>
+            <p className="text-xs text-gray-400 max-w-sm">Create your first database backup by clicking the "Backup Now" button above.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-gray-50 border-b border-gray-150">
+                  <th className="p-4 text-xs font-bold text-gray-500 uppercase tracking-wider">Backup File Name</th>
+                  <th className="p-4 text-xs font-bold text-gray-500 uppercase tracking-wider">Created Date & Time</th>
+                  <th className="p-4 text-xs font-bold text-gray-500 uppercase tracking-wider">File Size</th>
+                  <th className="p-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">Actions</th>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              </thead>
+              <tbody className="divide-y divide-gray-150">
+                {backups.map((file) => (
+                  <tr key={file.name} className="hover:bg-gray-50/50 transition">
+                    <td className="p-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-indigo-50 text-indigo-650 rounded-lg">
+                          <Database size={16} />
+                        </div>
+                        <span className="font-mono text-sm font-medium text-gray-900">{file.name}</span>
+                      </div>
+                    </td>
+                    <td className="p-4 text-sm text-gray-600">
+                      <div className="flex items-center gap-1.5">
+                        <Calendar size={14} className="text-gray-400" />
+                        <span>{formatDate(file.createdAt)}</span>
+                      </div>
+                    </td>
+                    <td className="p-4 text-sm text-gray-900 font-semibold">
+                      {formatBytes(file.size)}
+                    </td>
+                    <td className="p-4 text-right">
+                      <a
+                        href={`/api/backup/download/${file.name}`}
+                        download
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 rounded-lg text-xs font-bold transition no-underline cursor-pointer border-0"
+                      >
+                        <Download size={14} />
+                        <span>Download</span>
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
 
 // ═══════════════════════════════════════════════════════════════
 // ANALYTICS TAB COMPONENT

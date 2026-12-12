@@ -11,7 +11,32 @@ Allow: /
 Allow: /category/
 Allow: /article/
 
-# Sitemap — update with your production domain before deploying
-Sitemap: https://lensainsignia.com/sitemap.xml
+# ── AI search / answer engines ────────────────────────────────────────────
+# Allow retrieval and citation by AI search products (not model training).
+User-agent: OAI-SearchBot
+Allow: /
 
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: DuckAssistBot
+Allow: /
+
+# Sitemaps
+Sitemap: https://lensainsignia.com/sitemap.xml
+Sitemap: https://lensainsignia.com/news-sitemap.xml
+
+# Machine-readable site summary for LLM agents: /llms.txt
 # Crawl-delay: 10

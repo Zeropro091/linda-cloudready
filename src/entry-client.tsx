@@ -17,8 +17,11 @@ import './index.css';
 
 const container = document.getElementById('root')!;
 
-// If the server injected HTML into the root, hydrate. Otherwise mount fresh.
-const hasSSRContent = container.innerHTML.trim() !== '';
+// If the server injected actual HTML elements into the root, hydrate.
+// Note: index.html contains <!--app-html--> as a placeholder comment which
+// innerHTML picks up as a non-empty string even in plain Vite dev mode.
+// We check for real element children instead to avoid false-positive hydration.
+const hasSSRContent = container.firstElementChild !== null;
 
 // Pick up initial article data pre-fetched by the server (SSR mode only).
 // When SSR content exists, default to an empty array so AppContent.loading

@@ -14,14 +14,15 @@ import { AppSSR } from './App';
 let ssrCache: { data: any[]; expiry: number } | null = null;
 const SSR_CACHE_TTL = 30_000; // 30 seconds
 
-/** Fetch published articles server-side for SSR hydration. */
-async function fetchArticlesSSR(): Promise<any[]> {
-  // Return cached data if still fresh
-  if (ssrCache && Date.now() < ssrCache.expiry) {
-    console.log('[SSR] Returning cached articles (' + ssrCache.data.length + ' items)');
-    return ssrCache.data;
+/** Clear cache periodically if it grows or expires to prevent memory accumulation */
+setInterval(() => {
+  if (ssrCache && Date.now() >= ssrCache.expiry) {
+    ssrCache = null;
   }
+}, 60_000);
 
+/** Fetch published articles server-side for SSR hydration. */
+async function fetchArticlesSSR(url?: string): Promise<any[]> {
   const supabaseUrl = process.env.VITE_SUPABASE_URL || '';
   const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || '';
 
@@ -33,12 +34,16 @@ async function fetchArticlesSSR(): Promise<any[]> {
   try {
     const client = createClient(supabaseUrl, supabaseKey);
     
-    // Create a timeout promise
+    // 1. Fetch latest 50 articles (cached or fresh)
     const timeout = new Promise<any[]>((_, reject) => 
       setTimeout(() => reject(new Error('Fetch timeout')), 5000)
     );
 
     const fetchData = async () => {
+      if (ssrCache && Date.now() < ssrCache.expiry) {
+        console.log('[SSR] Returning cached articles (' + ssrCache.data.length + ' items)');
+        return ssrCache.data;
+      }
       const { data, error } = await client
         .from('articles')
         .select('*')
@@ -47,14 +52,39 @@ async function fetchArticlesSSR(): Promise<any[]> {
         .limit(50);
 
       if (error) throw error;
-      return data || [];
+      const fetched = data || [];
+      ssrCache = { data: fetched, expiry: Date.now() + SSR_CACHE_TTL };
+      console.log('[SSR] Fetched & cached ' + fetched.length + ' articles for ' + (SSR_CACHE_TTL / 1000) + 's');
+      return fetched;
     };
 
-    const articles = await Promise.race([fetchData(), timeout]);
+    let articles = await Promise.race([fetchData(), timeout]);
 
-    // Populate cache
-    ssrCache = { data: articles, expiry: Date.now() + SSR_CACHE_TTL };
-    console.log('[SSR] Fetched & cached ' + articles.length + ' articles for ' + (SSR_CACHE_TTL / 1000) + 's');
+    // 2. Fetch specific article if requested and not in the latest 50
+    if (url && url.startsWith('/article/')) {
+      const match = url.match(/^\/article\/([^/?#]+)/);
+      if (match) {
+        const slugOrId = decodeURIComponent(match[1]);
+        const found = articles.find((a: any) => a.id === slugOrId || a.slug === slugOrId);
+        if (!found) {
+          console.log(`[SSR] Article "${slugOrId}" not in latest 50. Fetching specifically...`);
+          const { data: specificData, error: specificErr } = await client
+            .from('articles')
+            .select('*')
+            .eq('status', 'published')
+            .or(`id.eq.${slugOrId},slug.eq.${slugOrId}`)
+            .maybeSingle();
+          
+          if (specificErr) {
+            console.warn(`[SSR] Failed to fetch specific article ${slugOrId}:`, specificErr.message);
+          } else if (specificData) {
+            console.log(`[SSR] Successfully fetched specific article: ${specificData.title}`);
+            articles = [specificData, ...articles];
+          }
+        }
+      }
+    }
+
     return articles;
   } catch (e: any) {
     console.error('[SSR] Failed to fetch articles:', e.message || e);
@@ -71,7 +101,20 @@ export async function render(url: string) {
   const helmetContext: Record<string, any> = {};
 
   // Pre-fetch articles so article detail pages render with content
-  const initialArticles = await fetchArticlesSSR();
+  const initialArticles = await fetchArticlesSSR(url);
+
+  // Detect 404: if this is an article URL and the article wasn't found in fetched data
+  let is404 = false;
+  if (url && url.startsWith('/article/')) {
+    const match = url.match(/^\/article\/([^/?#]+)/);
+    if (match) {
+      const slugOrId = decodeURIComponent(match[1]);
+      const found = initialArticles.find((a: any) => a.id === slugOrId || a.slug === slugOrId);
+      if (!found) {
+        is404 = true;
+      }
+    }
+  }
 
   const html = renderToString(
     <StrictMode>
@@ -88,6 +131,7 @@ export async function render(url: string) {
   return {
     html,
     helmetContext: helmetContext.helmet,
+    is404,
     // Serialise initial data to inject into the page for client hydration
     initialData: JSON.stringify(initialArticles).replace(/</g, '\\u003c'),
   };

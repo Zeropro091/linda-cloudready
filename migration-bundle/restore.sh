@@ -7,7 +7,7 @@
 set -e
 
 DB_CONTAINER="supabase_db_lin"
-SUPABASE_URL="http://127.0.0.1:54821"
+SUPABASE_URL="http://127.0.0.1:54901"
 
 echo ""
 echo "  ========================================"

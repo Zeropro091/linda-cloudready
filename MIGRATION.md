@@ -185,14 +185,14 @@ docker exec supabase_db_lin psql -U postgres -d postgres --set ON_ERROR_STOP=off
 SUPABASE_KEY=$(grep VITE_SUPABASE_ANON_KEY ../.env | cut -d= -f2)
 
 # Buat bucket jika belum ada
-curl -X POST http://127.0.0.1:54821/storage/v1/bucket \
+curl -X POST http://127.0.0.1:54901/storage/v1/bucket \
   -H "Authorization: Bearer $SUPABASE_KEY" \
   -H "apikey: $SUPABASE_KEY" \
   -d '{"id":"images","name":"images","public":true}'
 
 # Upload setiap file
 for file in storage/api-files/*; do
-  curl -X POST "http://127.0.0.1:54821/storage/v1/object/images/$(basename $file)" \
+  curl -X POST "http://127.0.0.1:54901/storage/v1/object/images/$(basename $file)" \
     -H "Authorization: Bearer $SUPABASE_KEY" \
     -H "apikey: $SUPABASE_KEY" \
     --data-binary "@$file"
@@ -212,7 +212,7 @@ Edit `.env` dan sesuaikan:
 
 | Variable | Deskripsi |
 |----------|-----------|
-| `VITE_SUPABASE_URL` | URL Supabase lokal: `http://127.0.0.1:54321` |
+| `VITE_SUPABASE_URL` | URL Supabase lokal: `http://127.0.0.1:54901` |
 | `VITE_SUPABASE_ANON_KEY` | Dapatkan dari `supabase status` |
 | `SITE_URL` | Domain kamu, misal `https://lensainsignia.com` |
 | `GEMINI_API_KEY` | API key Gemini (jika pakai StockFinder) |
@@ -352,7 +352,7 @@ docker exec supabase_db_lin psql -U postgres -d postgres -c "SELECT COUNT(*) FRO
 ### ❌ "Gambar tidak muncul di website"
 **Penyebab:** Storage files belum di-restore atau path berbeda.  
 **Solusi:** 
-1. Cek apakah bucket `images` ada: `curl http://127.0.0.1:54821/storage/v1/bucket/images`
+1. Cek apakah bucket `images` ada: `curl http://127.0.0.1:54901/storage/v1/bucket/images`
 2. Upload manual satu file untuk test
 3. Pastikan `storage_meta.sql` sudah di-restore
 
@@ -371,7 +371,7 @@ docker exec supabase_db_lin psql -U postgres -d postgres -c "SELECT COUNT(*) FRO
 3. Restart: `pm2 restart lin-app`
 
 ### ❌ "Port already in use"
-**Penyebab:** Ada aplikasi lain yang pakai port 3000 atau 54321.  
+**Penyebab:** Ada aplikasi lain yang pakai port 3000 atau 54901.  
 **Solusi:**
 ```bash
 # Cek siapa yang pakai port

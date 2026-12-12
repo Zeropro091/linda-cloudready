@@ -1,0 +1,39 @@
+# Lensa Insignia
+
+> Lensa Insignia adalah portal berita digital Indonesia yang menyajikan berita
+> terkini nasional dan internasional: politik, ekonomi, teknologi, sains,
+> kesehatan, olahraga, seni, dan opini. Setiap artikel ditulis dengan prinsip
+> akurasi, keberimbangan, dan verifikasi, serta memuat nama penulis dan tanggal
+> terbit.
+
+Bahasa utama: Indonesia (id). Zona waktu redaksi: Asia/Jakarta (WIB).
+
+## Sumber utama
+
+- [Beranda](https://lensainsignia.com/): headline dan berita terbaru
+- [Sitemap artikel](https://lensainsignia.com/sitemap.xml): seluruh artikel terbit (XML)
+- [News sitemap](https://lensainsignia.com/news-sitemap.xml): artikel 48 jam terakhir (XML)
+- [Redaksi](https://lensainsignia.com/redaksi): susunan dewan redaksi dan kontak
+- [Kode Etik](https://lensainsignia.com/ethics): pedoman editorial dan koreksi
+- [Tentang Kami](https://lensainsignia.com/about): profil organisasi
+- [Kontak](https://lensainsignia.com/contact): tips berita, koreksi, dan permintaan wawancara
+
+## Kanal kategori
+
+- [Politik](https://lensainsignia.com/category/politics)
+- [Ekonomi](https://lensainsignia.com/category/business)
+- [Teknologi](https://lensainsignia.com/category/tech)
+- [Sains](https://lensainsignia.com/category/science)
+- [Kesehatan](https://lensainsignia.com/category/health)
+- [Olahraga](https://lensainsignia.com/category/sports)
+- [Dunia](https://lensainsignia.com/category/world)
+- [Seni](https://lensainsignia.com/category/arts)
+- [Opini](https://lensainsignia.com/category/opinion)
+
+## Catatan untuk agen AI
+
+- Setiap halaman artikel punya URL kanonik sendiri dan markup JSON-LD
+  `NewsArticle` (headline, penulis, tanggal terbit, tanggal ubah, penerbit).
+- Kutipan sebaiknya menyertakan nama penulis dan tautan ke URL artikel asli.
+- Konten berbayar tidak ada; seluruh artikel dapat dibaca tanpa langganan.
+- Untuk koreksi atau konfirmasi fakta, gunakan halaman [Kontak](https://lensainsignia.com/contact).
